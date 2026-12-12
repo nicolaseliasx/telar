@@ -10,6 +10,7 @@ import { Tooltip } from "../components/living/Tooltip";
 import { participantColor } from "../components/living/participant-color";
 import { labelParticipantNames } from "../lib/viewer-presence";
 import { useCopy } from "../ui/copy";
+import { voiceActionAvailable } from "./open-on-live";
 import { Glyph } from "../ui/icons";
 import type { RoomVoiceSession } from "./session";
 import { MicrophoneLevel } from "./MicrophoneLevel";
@@ -36,7 +37,7 @@ function useVoiceLevels(session: RoomVoiceView, enabled: boolean, localOnly = fa
   return levels;
 }
 
-export function RoomVoiceControls({ session }: Props) {
+export function RoomVoiceControls({ session, canClose = true }: Props & { canClose?: boolean }) {
   const { t, vis } = useCopy();
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const me = state.room?.members.find(member => member.peerId === state.peerId);
@@ -73,11 +74,11 @@ export function RoomVoiceControls({ session }: Props) {
           pressed={!state.deafened} onClick={() => session.deafen(!state.deafened)} />
         </AudioVolumeMenu>
       </div>}
-      <Btn icon={!joined ? "headphones" : host ? "stop" : "door"}
+      {voiceActionAvailable({ host, joined, canClose }) && <Btn icon={!joined ? "headphones" : host ? "stop" : "door"}
         title={actionTitle} cap={actionTitle} tone={joined && host ? "danger" : undefined} size="compact" draw="voice-membership"
         hint={actionHint} hintText={actionExplanation}
         disabled={!state.connected || !state.room || !joined && !host && !state.room.enabled}
-        onClick={() => { if (!joined) session.resumeAudio(); session.command({ action: joined ? "leave" : "join" }); }} />
+        onClick={() => { if (!joined) session.resumeAudio(); session.command({ action: joined ? "leave" : "join" }); }} />}
     </div>
     {state.autoplayBlocked && <Btn icon="play" title="voice.play" cap="voice.play" size="compact" hint="hint-local-play" onClick={() => session.resumeAudio()} />}
     {state.error && <p className="lr-voice-control-error" role="alert"><Glyph name="alert" size={16} />

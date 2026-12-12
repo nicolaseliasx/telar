@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { RoomLinkChip, roomLinkLabel } from "../src/client/components/living/RoomLinkChip";
 import { INTERACTION_PAGES, interactionPage, interactionToggle } from "../src/client/components/living/interaction-pages";
-import { shouldOpenRoomVoice } from "../src/client/room-voice/open-on-live";
+import { shouldOpenRoomVoice, voiceActionAvailable } from "../src/client/room-voice/open-on-live";
 
 vi.mock("react-dom", async (importOriginal) => ({
   ...await importOriginal<typeof import("react-dom")>(),
@@ -14,14 +14,22 @@ vi.mock("react-dom", async (importOriginal) => ({
 describe("room sidebar layout", () => {
   const css = readFileSync("src/client/styles.css", "utf8");
 
-  it("leads the sidebar with the couch instead of pushing the deck first", () => {
-    expect(css).not.toMatch(/\.lr-room-sidebar\s*>\s*\.lr-deck\s*\{[^}]*order:\s*-1/);
+  it("orders the sidebar as card, couch, then controls and notices", () => {
+    expect(css).toMatch(/\.lr-room-sidebar\s*>\s*\.lr-deck\s*\{[^}]*order:\s*-2/);
     expect(css).toMatch(/\.lr-room-sidebar\s*>\s*:is\(\.lr-couch,\s*\.lr-room-interactions\)\s*\{[^}]*order:\s*-1/);
   });
 
   it("gives the video the pixels the compact sidebar frees", () => {
     expect(css).toMatch(/grid-template-columns:\s*clamp\(240px,\s*20vw,\s*320px\)\s+minmax\(0,\s*1fr\)/);
     expect(css).toMatch(/\.lr-room-sidebar\s+\.lr-row\s*\{[^}]*padding:\s*8px 10px/);
+  });
+
+  it("centers the identity card content", () => {
+    expect(css).toMatch(/\.lr-room-sidebar\s+\.lr-host-personal-controls,\s*\.lr-room-sidebar\s+\.lr-viewer-personal-controls\s*\{[^}]*flex-direction:\s*column;\s*align-items:\s*center/);
+  });
+
+  it("centers the transmitting host's name above the room link", () => {
+    expect(css).toMatch(/\.lr-room-sidebar\s+:is\(\.lr-host-summary-row,\s*\.lr-viewer-summary-row\)\s*\{[^}]*align-items:\s*center/);
   });
 
   it("keeps the room link chip in the LCD palette", () => {
@@ -78,5 +86,25 @@ describe("opening room voice when the Host goes live", () => {
 
   it("does not reopen a room the Host already opened or closed in this share", () => {
     expect(shouldOpenRoomVoice({ ...ready, requested: true })).toBe(false);
+  });
+});
+
+describe("room voice controls in the single room", () => {
+  it("lets the Host close voice only where closing is allowed", () => {
+    expect(voiceActionAvailable({ host: true, joined: true, canClose: false })).toBe(false);
+    expect(voiceActionAvailable({ host: true, joined: true, canClose: true })).toBe(true);
+  });
+
+  it("always keeps joining and leaving for everyone else", () => {
+    expect(voiceActionAvailable({ host: true, joined: false, canClose: false })).toBe(true);
+    expect(voiceActionAvailable({ host: false, joined: true, canClose: false })).toBe(true);
+    expect(voiceActionAvailable({ host: false, joined: false, canClose: false })).toBe(true);
+  });
+});
+
+describe("interactions panel size", () => {
+  it("opens smaller than the generic floating window", () => {
+    const source = readFileSync("src/client/components/living/FloatingPanel.tsx", "utf8");
+    expect(source).toMatch(/PANEL_SIZE = \{ width: 340, height: 440 \}/);
   });
 });

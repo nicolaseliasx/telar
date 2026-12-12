@@ -758,6 +758,14 @@ export function HostPage({
   }, [stream]);
 
   const previewPlayback = useHostPreviewPlayback(videoRef, stream, previewAutoPause);
+  // In the single room the sharer starts without seeing their own live; the picture is never heard either.
+  const [ownPreviewShown, setOwnPreviewShown] = useState(!singleRoom);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !stream) return;
+    if (ownPreviewShown) previewPlayback.onPlay();
+    else video.pause();
+  }, [ownPreviewShown, stream]);
 
   useEffect(() => {
     if (!stream) return;
@@ -4141,7 +4149,7 @@ export function HostPage({
           >
             {stream || nativeActive ? (
               <video ref={videoRef} muted playsInline tabIndex={0}
-                style={{ objectFit: "cover" }} aria-label={t("host.stageAria")} />
+                style={{ objectFit: "cover", visibility: ownPreviewShown ? "visible" : "hidden" }} aria-label={t("host.stageAria")} />
             ) : null}
             {(stream || nativeActive) && <PlaybackControls videoRef={videoRef} stream={stream}
               sharingAudio={{ ...shareVolume, switchingSource, available: nativeActive
@@ -4161,6 +4169,10 @@ export function HostPage({
                     hint="hint-switch-source" disabled={switchingSource || changingQuality}
                     busy={switchingSource && !sourceSwitchRef.current?.audioOnly}
                     onClick={() => void switchSource("browser")} />
+                  <Btn id="host-own-preview" icon={ownPreviewShown ? "eyeOff" : "eye"}
+                    title={ownPreviewShown ? "telar.ownPreviewHide" : "telar.ownPreviewShow"}
+                    hint={ownPreviewShown ? "hint-close" : "hint-details"} pressed={ownPreviewShown}
+                    onClick={() => setOwnPreviewShown(shown => !shown)} />
                   <Btn id="host-stop-share" icon="stop" tone="danger" title="telar.stop"
                     hint="hint-share-stop" onClick={() => endSharing({ key: "host.stopNotice" })} />
                 </>
@@ -4282,6 +4294,9 @@ export function HostPage({
                   message={t(confirmNativeCapture ? "native.confirmInApp" : "host.starting")}
                   onActivate={confirmNativeCapture ? confirmNativePermission : undefined} />
               </>
+            ) : stream && !ownPreviewShown ? (
+              <StageOverlay icon="eyeOff" dim comic="preview-paused" tone="warn"
+                message={t("telar.ownPreviewHidden")} onActivate={() => setOwnPreviewShown(true)} />
             ) : stream && previewPlayback.suspended ? (
               <StageOverlay
                 icon="eyeOff"
@@ -4534,7 +4549,7 @@ export function HostPage({
               content: onSelect => <RoomVoicePanel session={roomVoiceSession} onSelectParticipant={onSelect}
                 names={new Map(participantPresence.map(person => [person.peerId, person.displayName]))} />,
               settings: <RoomVoiceSettings session={roomVoiceSession} />,
-              controls: <RoomVoiceControls session={roomVoiceSession} />,
+              controls: <RoomVoiceControls session={roomVoiceSession} canClose={!singleRoom} />,
             } : undefined}
             view="host"
             host={{

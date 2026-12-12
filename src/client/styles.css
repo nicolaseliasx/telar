@@ -2245,12 +2245,16 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   min-width: 0;
 }
 
-/* The couch leads the sidebar; controls, notices and cards follow it. */
+/* Identity card first, the couch right below it, then controls and notices. */
+.lr-room-sidebar > .lr-deck { order: -2; margin-top: 0; gap: 8px; }
 .lr-room-sidebar > :is(.lr-couch, .lr-room-interactions) { order: -1; }
-.lr-room-sidebar > .lr-deck { margin-top: 0; gap: 8px; }
 .lr-room-sidebar .lr-row { justify-content: flex-start; padding: 8px 10px; border-radius: 14px; }
 .lr-room-sidebar .lr-host-personal-controls,
-.lr-room-sidebar .lr-viewer-personal-controls { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.lr-room-sidebar .lr-viewer-personal-controls { display: flex; flex-direction: column; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; width: 100%; text-align: center; }
+.lr-room-sidebar :is(.lr-host-summary-row, .lr-viewer-summary-row) { flex-direction: column; align-items: center; }
+.lr-room-sidebar .lr-viewer-host-slot { flex: 0 0 auto; min-height: 0; max-width: 100%; margin: 0; justify-content: center; }
+.lr-room-sidebar .lr-host-personal-controls > *,
+.lr-room-sidebar .lr-viewer-personal-controls > * { justify-content: center; max-width: 100%; }
 .lr-room-sidebar .lr-host-diagnostics-slot { border: 0; padding-inline-start: 0; }
 .lr-room-sidebar .lr-host-controls,
 .lr-room-sidebar .lr-couch { margin-top: 0; }

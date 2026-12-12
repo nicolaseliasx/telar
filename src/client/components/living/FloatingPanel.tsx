@@ -6,7 +6,7 @@ import { usePanelWindow, panelWindowAPI, SurfaceDocument } from "../../ui/panel-
 import { Tooltip } from "./Tooltip";
 import "./floating-panel.css";
 
-const PANEL_SIZE = { width: 420, height: 560 };
+const PANEL_SIZE = { width: 340, height: 440 };
 const COMPACT_SIZE = { width: 304, height: undefined };
 type PanelGesture = "move" | "nw" | "se";
 type PanelChange = { x: number; y: number } | { rect: DOMRect; corner: "nw" | "se"; dx: number; dy: number };

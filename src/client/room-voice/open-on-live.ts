@@ -4,3 +4,8 @@ export function shouldOpenRoomVoice({ live, connected, hasRoom, requested }: {
 }): boolean {
   return live && connected && hasRoom && !requested;
 }
+
+/** Closing voice ends it for everyone; a deployment may keep that to the room itself. */
+export function voiceActionAvailable({ host, joined, canClose }: { host: boolean; joined: boolean; canClose: boolean }): boolean {
+  return !(host && joined && !canClose);
+}

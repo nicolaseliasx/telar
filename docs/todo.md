@@ -2,46 +2,15 @@
 
 This ledger holds unfinished work and the owner's holds.
 
-The 3.0 internal candidate packages the Windows App, the Linux Server and the
-Android APK. macOS packaging is outside this candidate. During the feedback period, confirmed
-blocking defects in startup, room access, conversation, media, recovery and
-shutdown come first; UI polish, terminal presentation and alternative views do
-not delay that delivery. Defects that also apply to published 2.x go to its
-maintenance line.
+Prioritize reproducible failures in startup, room access, conversation, media,
+recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ## First public 3.0 release
 
-The owner targets 12–13 December 2026. Work toward a matched release candidate
-on 11 December, prioritizing the remaining first-release media work and
-reproducible failures of the supported core flows.
-
-Candidate preparation keeps useful improvements open. Complete the agreed
-connectivity, encoding and interaction work, including the shared frontend and
-edge experiences; the target date does not freeze their implementation or review.
-
-The release waits for the public contract, the major-version cutover, the
-accepted first-release work in [ADR-0018](./adr/0018-quiet-topology-improvement.md)
-and the [codec and adaptation contract](./standards/media-quality.md),
-plus any confirmed blocking defect a maintainer can reproduce. Other planned
-features and reports awaiting field reproduction remain in Now or Next.
-
-The remaining media work covers acceptance of compatible automatic encoder selection,
-provider-failure fallback, existing quality adaptation, manual AV1/HEVC sending
-from Browser and supported App adapters, and compatible software encoding where
-hardware encoding is unavailable. [Engineering and delivery](#engineering-and-delivery)
-tracks the implementation and device acceptance. ADR-0018 records controlled
-playback and recovery acceptance for the current policy. Comparisons on
-independent networks continue under [Next](#next).
-The remaining macOS AV1/HEVC and Android handset HEVC checks can follow in
-3.0.x. Keep unverified device coverage explicit. Confirmed core-path defects
-still require correction before release.
-
 - [ ] **Cut over to 3.0.** Stage a separate 3.0 deployment and keep historical
   2.x references attached to a published 2.x revision.
-  Carry the [non-publishing rehearsal](https://github.com/TNTcraftHIM/Piik/actions/runs/48936184238)
-  forward to the final candidate: its nine builds passed at `eac6de89c`,
-  before the later media and recovery fixes. Align the homepage, help,
-  downloads and Demo with the published packages. Review the first share with the owner.
+  Verify all platform packages from the publishing run. Align the homepage,
+  help, downloads and Demo with the published packages.
   Verify public entry and carry the [upgrade evidence](./verification-status.md#current-evidence)
   forward only where the candidate's storage, authority and interfaces still match.
   Publish the 2.x-to-3.0 steps, including how to keep existing 2.x containers
@@ -76,9 +45,8 @@ still require correction before release.
   produced Constrained Baseline SPS and progressing local and independent
   Browser presentation on API 35 x86_64 with software MediaCodec; the affected
   hardware encoders remain unverified.
-- [ ] **Expanded 3.0 beta feedback.** Collect reports against the matched Windows
-  x64 App, Linux x64 Server and universal Android candidate, targeting expanded
-  feedback during the week of 7–13 December. Prioritize first
+- [ ] **3.0 field feedback.** Collect reports with the exact Windows App,
+  Linux Server and Android versions. Prioritize first
   invitation, actual picture and voice, continued use and attachment access.
   Reproduce reported failures at their owner; the [existing checks](./verification-status.md)
   do not need repeating unless affected code or conditions change.
@@ -96,14 +64,17 @@ still require correction before release.
   Field-test external-video conversion across quiet scenes and rate changes
   with the corrected SDK demand path. Keep measured ingress, exploratory demand
   and encoder allocation distinct.
-  Resolve the reproduced OBS send-queue drain followed by clustered frame
-  submissions and decoder rejection. One control now correlates complete source
-  publication, Reader receipt, SDK admission and successful UDP submission;
-  select a correction at the existing ingress, pacing or playback owner that
-  preserves reference dependencies, rate recovery and interactive latency.
-  Distinguish its startup failure from the reported prolonged freezes.
   [Receive boundary](./research/webrtc-encoder-pool.md#large-h264-reassembly) ·
   [Local delivery evidence](./verification-status.md#current-evidence)
+- [ ] **OBS WHIP frame stalls.** Isolate the reproduced 4K
+  playback stalls. With the same encoded pictures and timestamps, vary only
+  submission timing after large pictures. Correlate final sends, decoding and
+  presentation by RTP timestamp. Preserve reference chains, rate recovery and
+  interactive latency. Receiver queue sizes do not define a sender limit.
+  Distinguish startup and switching back to original video from sustained
+  playback. Recheck the reported 1080p60 case separately.
+  [Queue policy](./research/webrtc-encoder-pool.md) ·
+  [Playback evidence](./verification-status.md#current-evidence)
 - [ ] **Additional codecs from actual demand.** Follow up manual AV1/HEVC
   acceptance on macOS and HEVC on a capable Android sender and receiver.
   Extend the verified Android software
@@ -163,11 +134,10 @@ still require correction before release.
   including results queued for the original RTC. Identify proxies and
   tunnels in regional reachability measurements. Trace the reported sequential streamless Browser attempts
   against standby admission, activity demand and the App's own preparation.
-  Collect actual-pair results for multi-address Pool/Search through the internal
-  beta, preserving early known endpoint checks when the additional pool is
+  Collect actual-pair results for multi-address Pool/Search in the field, preserving early known endpoint checks when the additional pool is
   still preparing or cannot be allocated. Correlate selected prepared paths
   with decoded media and compare first-picture timing; these are field
-  acceptance outcomes, not prerequisites for distributing the beta.
+  acceptance outcomes.
   Find why a same-egress Android run received STUN replies and no peer
   datagrams.
   For the reported Linux Browser ICE failures beside working IPv6 viewers,
@@ -229,7 +199,7 @@ still require correction before release.
 - [ ] **2.x invitation and viewing failure (#583).** The public-address
   allocator returned HTTP 429. A later viewing retry entered the room and was
   still checking its P2P path when exported; the original disconnection is not
-  recorded. Direct further NAT testing to the 3.0 beta or suggest a virtual LAN.
+  recorded. Direct further NAT testing to 3.0 or suggest a virtual LAN.
   Further 2.x network investigation is deferred while the 3.0 mainline converges.
 - [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
   Edge attempt across browser handoff, App request admission, system consent
@@ -259,26 +229,6 @@ still require correction before release.
   App capture control verifies the selected audio root; full-desktop exclusion
   on the reporting setup remains unverified. Keep the earlier version-unknown
   desktop-share report separate.
-- [ ] **OBS WHIP frame stalls.** Retest the reported long freezes in the matched
-  package. Resolve the decoder errors and picture gaps in ordinary trusted-click
-  playback of the generated 4K source. The pinned receiver and actual input
-  narrow the active gaps to pending-buffer overflow and keyframe recovery.
-  Resolve the output burst at the existing forwarding/compatible-output owner;
-  receiver bookkeeping capacities alone do not define a sender limit.
-  The earlier paused-Viewer
-  pacing comparison is not evidence of ordinary-playback fix efficacy.
-  The source-rate and existing-conversion controls do not establish a remedy
-  or explain the field report. Normal trusted-click CQP29 still reproduces
-  decoder failure without the dedicated Linux test workload, and the existing
-  derived H264 path also fails; do not infer a conversion trigger from the
-  shorter maximum gap in one window.
-  Keep the earlier viewing-start and synchronized startup-return pauses separate:
-  correlate output allocation, ready AUs and send backpressure for the former;
-  correlate complete-AU arrival and frame-buffer release with decoder scheduling
-  when the latter's first IDR callback is discarded. Distinguish these gaps
-  from sustained freezes and capture under CPU load.
-  [Queue policy and control](./research/webrtc-encoder-pool.md) ·
-  [Current evidence](./verification-status.md#current-evidence)
 - [ ] **Proxy-dependent connections drop.** Correlate the reported 3.0 room
   activity with proxy process state, TCP failures and host/network resources.
   The reporter uses system proxy without TUN, and the trigger is not yet

@@ -1,8 +1,8 @@
 # Verification Status
 
-This page states what the internal 3.0 evidence covers and where it stops.
+This page states what the 3.0 evidence covers and where it stops.
 Delivery readiness and published 2.x verification have separate records.
-[3.0 status](./status.md#30-internal-beta) ·
+[3.0 status](./status.md#30) ·
 [2.x verification](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/verification-status.md)
 
 ## Current Evidence
@@ -115,6 +115,19 @@ Delivery readiness and published 2.x verification have separate records.
   but leaves sustained field performance open.
 
 - **Real OBS cadence.** The reported prolonged freezes remain unresolved.
+  In the `53024bec5` Windows package, OBS NVENC H264 High streamed the same
+  generated 4K30 motion to a local Chrome 160 D3D11 viewer. In two roughly
+  19-second CQP29 samples, Chrome rejected four and two delta frames and
+  presentation callback gaps reached 2.67 and 2.59 seconds. The second
+  sample's Reader queued 18 pictures after a 1,740,978-byte picture. Chrome
+  rejected a delta at 15.059 s. The queue was empty by 15.402 s; received
+  pictures reached 480 but the decoded count stayed 356 through 17.028 s.
+  The 8 Mbps CBR control had no decoder error and a 375 ms maximum gap.
+  All three runs used trusted clicks, zero B-frames and zero reported OBS
+  skips. Different encoder outputs do not isolate timing from content.
+  `2e5761049` separately rejects a partial IDR after loss of its first slice.
+  Nothing in these runs establishes that such a loss caused the gaps.
+
   Trusted-click controls on unchanged beta.149 used actual OBS/NVENC High
   4K30 CQP29 and visible generated motion. Ordinary forwarding had one decoder
   error and a 1,363.6 ms maximum callback gap in the 20-second window. A serial
@@ -212,6 +225,16 @@ Delivery readiness and published 2.x verification have separate records.
   emits this warning while protecting outbound RTCP, not while rejecting an inbound packet. That control
   also settled below 1080p60; the field freeze remains unresolved.
 
+- **Windows x64 upgrade.** With Chrome 160, beta.154 at `8bcf15adc` reopened
+  a private room created with beta.150. The creator, access policy and grant
+  remained unchanged. A new message persisted and the App exited cleanly.
+  This check covers the Windows review package only.
+- **Windows core review.** The beta.151 archive at `4941a3bfa` reopened a
+  private beta.150 room on the same App and channel ports. In two Chrome 160
+  profiles, the creator and admitted guest retained the original room, password
+  policy, grant and message. The guest read the next message at sequence 2.
+  Both versions exited normally. This covers a same-format Windows upgrade,
+  not a migration or cross-platform release.
 - **Matched internal packages.** Windows x64 App, Linux x64 Server and Android
   beta.150 packages share revision `36e42e875` and one Web bundle. Final-package
   checks covered Windows startup and resource identity, Linux startup, health,

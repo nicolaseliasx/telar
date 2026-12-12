@@ -948,8 +948,14 @@ test("confirmed room events own personal feedback across text, attachments and t
     ]);
 
     const reaction = (id: string, senderUserId: string, target: import("../src/client/channel/protocol").ReactionTarget, reaction = "tomato") => {
+      const before = play.mock.calls.length;
       peer.reply(peer.interactions[0], { type: "reaction", nonce: 1, snapshot: null,
         event: { id, senderUserId, target, reaction, occurredAt: Date.now() } });
+      if (reaction === "tomato" || reaction === "poop") {
+        expect(play.mock.calls).toHaveLength(before);
+        const live = session.getSnapshot().interactionsByRoom.get("first")!.getSnapshot().reactions.find(event => event.id === id);
+        live?.onImpact?.();
+      }
     };
     // Throws and reactions in a non-selected background room stay silent.
     reaction("other-room-throw", "friend-user-1234", { type: "person", userId: "self-user-1234" });
@@ -1364,6 +1370,26 @@ test("a keyless room fragment supplies navigation without performing admission",
     expect(session.getSnapshot().pending.size).toBe(0);
     location.hash = "";
     await expect(session.acceptInvitation()).resolves.toBeNull();
+  } finally { session.close(); }
+});
+
+test("a compact invitation round-trips both UUIDs and retires only the invitation after admission", async () => {
+  const roomId = "00112233-4455-4677-8899-aabbccddeeff";
+  const key = "ffeeccdd-9988-4abb-adce-fe0123456789";
+  const { session, socket } = await setup(1000, false, "", true, [roomId]);
+  try {
+    const creating = session.createRoomInvite(roomId);
+    const request = socket.sent.find(command => command.type === "room_invite")!;
+    socket.receive({ type: "reply", roomId, requestId: request.requestId, result: { type: "invite", key } });
+    const url = await creating;
+    expect(url).toBe("https://channel.test/#r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ");
+    location.hash = new URL(url).hash + "&other=keep";
+    const admission = session.acceptInvitation();
+    const entering = socket.sent.find(command => command.type === "enter_room")!;
+    expect(entering).toMatchObject({ roomId, inviteKey: key });
+    socket.receive({ type: "reply", requestId: entering.requestId, result: { type: "done" } });
+    await expect(admission).resolves.toBe(roomId);
+    expect(location.hash).toBe("#r=ABEiM0RVRneImaq7zN3u_w&other=keep");
   } finally { session.close(); }
 });
 

@@ -40,10 +40,19 @@ display GitHub's latest stable tag and `published_at` as optional metadata, neve
 a manually maintained version or the installed App's identity. Publication time
 is distinct from build time; an unavailable check must not block downloads.
 
-## Unreleased 3.0
+### Room link compatibility
 
-Internal 3.0 builds follow the [invariant](../../AGENTS.md#invariants) for
-private experiments. The current owning contracts form the implementation baseline. Changes to
+Room links use the URL fragment, never the query. For canonical UUIDs, `r`
+is the room and optional `i` is its invitation. Each is the original 16 bytes
+in UUID order, encoded as unpadded Base64url. The browser and App preserve
+the whole pair. Existing `room` and `invite` links remain readable and carry
+opaque values; when either long key is present, do not mix in short keys.
+The URL representation does not change room IDs, invitation authority or
+stored data. Keep this entry point readable across compatible upgrades.
+
+## 3.0 Contract Changes
+
+The first public 3.0 release sets the compatibility baseline. Changes to
 scheduling, resource cleanup, code organization and presentation alone do not
 require new wire or storage identities. Review the actual message and data
 contracts, including nested payloads. Extend an existing operation before
@@ -123,6 +132,10 @@ The [references](#references) give the sources. The rule:
   and archives are the exception, because nobody is there to be told: content
   their reader does not know is refused before anything is installed, at the
   one place that reads an archive in.
+- **Room confirmations.** The channel owns the pending request for each binding
+  and revision. A writer echoes the original connection, session, request ID
+  and time for correlation. Adding optional context must not require an older
+  writer to echo it. Delivery and recovery use the channel's saved request.
 - **Where an addition goes.** A new action an older receiver must decline uses
   a distinct request. The same applies to a new constraint whose omission
   would widen authority, lifetime, recipients or the operation's target.
@@ -417,8 +430,8 @@ update, advertise an unfinished prototype or trivialize a serious failure.
 
 When used, open with a short bold title followed by one plain paragraph explaining
 that headline's concrete meaning. Write the complete English pair first, then the
-Chinese pair. For example: **Play together. Your turn!** / Piik now supports
-remote control and remote co-play; **远程同乐，轮到你啦！** / Piik 现已支持远程控制与远程同乐。
+Chinese pair. For example: **Play together. Your turn!** / With remote control,
+friends can join a local multiplayer game; **多人同乐，轮到你啦！** / 开启远程控制，邀请朋友一起玩本地多人游戏。
 The explanation states the feature or fact, rather than adding another slogan;
 it does not replace the description of this update below. Keep each title and
 explanation to one authored line, using plain text inside `**...**` and the

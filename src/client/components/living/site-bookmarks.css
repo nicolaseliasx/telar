@@ -5,12 +5,14 @@ html[data-piik-native-window="system"] .lr-app > main:has(> .lr-site-bookmark-ma
   flex: none;
 }
 html[data-piik-native-window="system"] .lr-app > main > .lr-site-bookmark-manager {
-  grid-template-rows: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   flex: 1 1 auto;
   min-height: 0;
+  max-height: none;
+  margin: 0;
 }
-/* The native caption already names this window. */
 html[data-piik-native-window="system"] .lr-site-bookmark-manager > header { display: none; }
+.lr-site-bookmark-manager > .lr-launcher-profile { padding: 10px var(--floating-inset); }
 html[data-piik-native-window="system"] .lr-site-bookmark-body {
   display: block;
   overflow-y: auto;

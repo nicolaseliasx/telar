@@ -264,20 +264,11 @@ export function ViewerPage({
   const aloneInRoom = selfPeerId !== null && participantPresence?.length === 1 &&
     participantPresence[0].role === "viewer" && participantPresence[0].peerId === selfPeerId;
   const hostSharing = presentationState.host === "online" || presentationState.host === "paused";
-  // Stopping only ends this viewer's looking and listening; the room and its voice stay.
+  // Stopping leaves the room connection altogether (signaling, media, voice); watching
+  // again runs the ordinary join flow from the start.
   const [watching, setWatching] = useState(true);
-  useEffect(() => { if (!hostSharing) setWatching(true); }, [hostSharing]);
-  useEffect(() => {
-    const stream = remoteMedia?.stream;
-    if (!stream) return;
-    const apply = () => stream.getTracks().forEach(track => { track.enabled = watching; });
-    apply();
-    stream.addEventListener("addtrack", apply);
-    return () => {
-      stream.removeEventListener("addtrack", apply);
-      stream.getTracks().forEach(track => { track.enabled = true; });
-    };
-  }, [remoteMedia?.stream, watching]);
+  // The room roster is cleared on leaving, so the sharer's name is kept for the stopped notice.
+  const [stoppedName, setStoppedName] = useState<string | null>(null);
 
   function clearParticipantPresence(): void {
     setParticipantPresence(null);
@@ -506,6 +497,12 @@ export function ViewerPage({
   }
 
   useEffect(() => {
+    if (!watching) {
+      clearRemoteMedia();
+      clearParticipantPresence();
+      setInteractionSession(null);
+      return;
+    }
     let active = true;
     let currentIceConfig: IceConfig | null = null;
     let currentHostPaused = false;
@@ -2021,7 +2018,7 @@ export function ViewerPage({
       viewerRelaySourceKey = null;
       releaseNativeClient();
     };
-  }, [roomId, viewerGrant, viewerPasswordAttempt]);
+  }, [roomId, viewerGrant, viewerPasswordAttempt, watching]);
 
   useEffect(() => {
     if (!singleRoom && aloneInRoom && accessState === "ready" && signalStatus === "connected") {
@@ -2481,8 +2478,11 @@ export function ViewerPage({
                 if (video && binding) attemptPlayback(video, binding);
               }}
             />
-            {singleRoom && hostSharing && <TelarBroadcast name={hostDisplayName ?? t("common.host")}
-              watching={watching} onToggle={() => setWatching(value => !value)} />}
+            {singleRoom && hostSharing && <TelarBroadcast name={(!watching && stoppedName) || hostDisplayName || t("common.host")}
+              watching={watching} onToggle={() => {
+                setStoppedName(hostDisplayName);
+                setWatching(value => !value);
+              }} />}
             {showTelarInStage ? (
               <div className="lr-tv-overlay lr-telar-action">
                 <Btn id="telar-start" icon="cast" cap="telar.start" title="telar.start" tone="primary"
@@ -2492,10 +2492,10 @@ export function ViewerPage({
             ) : <>
               {singleRoom && hostSharing && !watching && (
                 <StageOverlay dim icon="eyeOff" comic="preview-paused" tone="warn"
-                  message={t("telar.stoppedWatching", { name: hostDisplayName ?? t("common.host") })}
+                  message={t("telar.stoppedWatching", { name: stoppedName ?? t("common.host") })}
                   onActivate={() => setWatching(true)} />
               )}
-              {presentation.overlay === "blocking" && (
+              {watching && presentation.overlay === "blocking" && (
                 <StageOverlay
                   dim
                   icon={viewerStatus.activity.icon}
@@ -2507,7 +2507,7 @@ export function ViewerPage({
                   progress={connectionProgress}
                 />
               )}
-              {presentation.overlay === "status" &&
+              {watching && presentation.overlay === "status" &&
                 presentation.stage === "needs-play" && (
                   <StageOverlay
                     dim
@@ -2522,7 +2522,7 @@ export function ViewerPage({
                     }}
                   />
                 )}
-              {presentation.overlay === "status" &&
+              {watching && presentation.overlay === "status" &&
                 presentation.stage !== "needs-play" && (
                   <StageOverlay
                     dim
@@ -2541,7 +2541,7 @@ export function ViewerPage({
         <aside className="lr-room-sidebar" aria-label={t("common.roomCode")}>
           <div className="lr-stage-notices" role="status" aria-live="polite">
             {!showTelarInStage && singleRoom?.notice && <p>{t(singleRoom.notice)}</p>}
-            {viewerStatus.notice && (
+            {watching && viewerStatus.notice && (
               <Pill
                 icon={viewerStatus.notice.icon}
                 label={t(viewerStatus.notice.labelKey)}

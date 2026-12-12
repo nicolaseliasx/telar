@@ -2292,7 +2292,7 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-room-sidebar .lr-host-controls,
 .lr-room-sidebar .lr-couch { margin-top: 0; }
 .lr-room-sidebar .lr-couch { width: 100%; }
-.lr-room-sidebar :is(.lr-couch-footer.has-action, .lr-host-share-controls) { box-sizing: border-box; width: min(100%, 240px); max-width: 100%; margin-inline: auto; justify-content: center; }
+.lr-room-sidebar :is(.lr-couch-footer.has-action, .lr-host-share-controls) { box-sizing: border-box; width: 100%; max-width: 100%; margin-inline: auto; justify-content: center; }
 .lr-room.is-theater > .lr-room-sidebar { display: none; }
 button.lr-name-tag { background: transparent; }
 

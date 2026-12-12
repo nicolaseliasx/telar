@@ -49,8 +49,8 @@ describe("room sidebar layout", () => {
     expect(css).toMatch(/\.lr-tv-screen:has\(> \.lr-playback\.is-hidden\)\s*>\s*\.lr-broadcast\s*\{[^}]*opacity:\s*0/);
   });
 
-  it("gives the voice and sharing blocks one shared width", () => {
-    expect(css).toMatch(/\.lr-room-sidebar\s+:is\(\.lr-couch-footer\.has-action,\s*\.lr-host-share-controls\)\s*\{[^}]*width:\s*min\(100%,\s*240px\)/);
+  it("gives the voice and sharing blocks the card full width", () => {
+    expect(css).toMatch(/\.lr-room-sidebar\s+:is\(\.lr-couch-footer\.has-action,\s*\.lr-host-share-controls\)\s*\{[^}]*width:\s*100%/);
   });
 
   it("keeps the room link chip in the LCD palette", () => {

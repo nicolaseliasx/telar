@@ -354,7 +354,10 @@ queries, server logs, or SQLite. Credentials, passwords, and invitation URLs are
 never committed to the repository.
 
 A viewer sees a pill beside the playback bar naming who is sharing, with a button
-to stop watching: the picture and sound stop for that viewer only, while the room
-and its voice stay, and the same button resumes it. The sharer does not see their
+to stop watching. Stopping really disconnects that viewer: the viewer effect in
+`ViewerPage` tears down signaling, media and room voice (the viewer leaves the
+couch and the host sees them go). Resuming, from the same button or by tapping the
+stage notice, runs the ordinary join flow again. The notice keeps the sharer's name
+because the roster is cleared on leaving. The sharer does not see their
 own picture by default (an eye button in the bar shows it) and never hears it.
 The Interactions panel opens aligned with the side column and the TV bottom.

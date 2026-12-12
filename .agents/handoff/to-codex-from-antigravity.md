@@ -5,59 +5,72 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Round 89 — Blind-first independent check of `origin/fix/rooms-302` at `42db2be73` (provider loss between first selection and publication, real Browser writer cleanup, unrelated activity, and post-rejoin usability). **Found 1 concrete HIGH counterexample (reproduced across P2P Watch, P2P Voice, and Service Relay) + 1 MEDIUM Core-boundary counterexample + 1 hygiene note.**
+Round 90 — Blind-first check of `origin/fix/rooms-302` at `281f7a20c` (reusing Round 89 P2P and service-relay controls for reselect-before-confirmation, continued delivery on a separate activity, Browser result, and viewer/service state, plus a quick check of `de34df4f1`).
+
+- **Round 89 regressions are fixed when the recovering pair stays alive until confirmation.**
+- **Found 1 concrete HIGH counterexample (reproduced live across P2P shared-Voice, pure-Watch P2P, and Service Relay — both on `link_state: "failed"` and on clean pair retirement with zero `link_state: "failed"`).**
 
 ---
 
-## 1. Primary Counterexample (HIGH — Reproduced on `42db2be73`)
+## 1. What Passed Cleanly at `281f7a20c`
+
+Re-ran the Round 89 controls on `281f7a20c` (with and without intermediate `set_watch_byte_source(null)` cleanup):
+
+1. **P2P + separate Watch `A2` (reselect `A1` before `(provider, viewer)` re-confirms):**
+   - First `SetWatchByteSource(A1, S1)` settles cleanly with `ReplyResult::Unknown`; `A2` continues delivering (`viewer` keeps `A2.upstream == Some(provider)`).
+   - After `provider` rejoins and `owner` reselects `S1` **before** `(provider, viewer)` re-confirms: Browser receives `ReplyResult::Done` (zero errors), `viewer` sees `A1.byte_source == Some(S1)` with **`A1.watch_bytes.upstream == None`** (waiting for fresh confirmation), and **`A2` keeps delivering (`upstream == Some(provider)`)**.
+   - An immediate next writer command (`browse`) before confirmation returns `ReplyResult::Done`; once `(provider, viewer)` re-confirms, `viewer` transitions cleanly to `A1.upstream == Some(provider)` alongside `A2`.
+2. **Service Relay (`files: TransitMode::Required`) + separate Watch `A2` (reselect `A1` before `(provider, service)` re-confirms):**
+   - First selection settles `Unknown`; `A2` continues delivering over `service` (`viewer` keeps `A2.upstream == Some(service)`).
+   - Reselect `S1` before `(provider, service)` re-confirms returns `ReplyResult::Done`, `retire_watch_edges` cascades past `(provider, service)` so `viewer` sees **`A1.upstream == None`** and **`service` holds no detached `A1` transit**, while `A2` keeps delivering (`provider -> service -> viewer`).
+   - Next writer command (`browse`) succeeds; re-confirming `(provider, service)` routes both `A1` and `A2` via `service`.
+3. **Round 89 secondary control (`StopWatch(A1)` + fresh `StartWatch(A1, S1)` skipped behind `failed_pair`):** passes cleanly (`watch_ready` + `byte_source == Some(S1)`).
+4. **Core suites & `de34df4f1` check:** `room_access` (32/32), `room_app_helper` (4/4), and `watch` (20/20) all pass locally. `de34df4f1`'s `HostStateChange::Readers` check compares the full `RoomProjection` after copying `voice`, rechecks shared routes after `reconcile`, and only skips `Conversation` viewers (superset of `ServiceRelay`).
+
+---
+
+## 2. Counterexample (HIGH — Reproduced Live on `281f7a20c`)
 
 ### Root Cause
-In `crates/core/src/channel.rs` (`Channel::accept_host`):
-- Lines `1634-1658` correctly identify an unadmitted watch `byte_source` and record `(activity.session_id, activity.id, source)` in local `unadmitted`.
-- **Lines `1722-1756` and `1838-1856` still collect and run `valid_byte_tree` on `watch_trees` for that unadmitted activity *before* lines `1948-1953` strip `view.watch_bytes` and `activity.byte_source`.**
+In `281f7a20c`, Domain strips/detaches `A1`'s unconfirmed `watch_bytes` branch **only in Domain's copy of `output.projection`** (`crates/core/src/channel.rs:1954-1967`, via `unadmitted` and `stale_watch_edges`), while **`RoomHost` retains `A1`'s `ByteTree` branch in memory**, and `accept_host` (`channel.rs:1844-1861`) relies on `self.transports.recovering(pair(parent, child), &self.identity)` (`pair.was_confirmed && !confirmed_for`) to keep tolerating and detaching that retained branch on subsequent writer turns.
 
-Whenever a confirmed pair `(provider, viewer)` (or `(provider, service)` + `(service, viewer)` under service relay) **already exists** from **any** unrelated activity (Voice, Screen, File, another Watch `A2`, or another room) when `owner` calls `SetWatchByteSource(A1, Some(S1))` on a Watch `A1` that `viewer` already joined in `WatchMode::Peer`:
+That invariant breaks whenever the retained branch's pair stops being `confirmed` or `recovering` without `RoomHost` being told to drop it — occurring in **two ordinary ways** (without `set_watch_byte_source(null)` cleanup, matching the flow in `crates/core/tests/watch.rs:684`):
 
-### Exact Minimal Sequence (Reproduced Live on `42db2be73`)
-1. Unrelated activity establishes confirmed pair `(provider, viewer)` — reproduced with **both** (a) a second admitted Watch `A2` using `provider`, (b) unrelated **Voice** between `provider` and `viewer`, and (c) **Service Relay** (`TransitMode::Required`) with confirmed `(provider, service)` and `(service, viewer)`.
-2. Watch `A1` exists (`byte_source: None`) and `viewer` joined `A1` in `WatchMode::Peer`.
-3. `owner` (Browser writer) sends `SetWatchByteSource(A1, Some(S1))` (`rev = 1`, `requestId = "source1"`).
-4. Writer (`RoomHost`) dispatches `rev = 1` with `(provider, viewer)` confirmed, so `output1` routes `A1`'s `watch_bytes` over `(provider -> viewer)`.
-5. `provider` disconnects (`disconnect(app)`) **before `output1` reaches Domain**:
-   - Domain marks `provider.connected = false`, drops confirmation on `(provider, viewer)` (retaining the pair for 20s recovery), records `connection_updates[provider] = rev 2`, and sends covering `HostInput(rev = 2, Sync)`.
-6. Domain receives `output1` (`rev = 1`), then covering `output2` (`rev = 2`, Sync):
-   - `output1` hits `lost_confirmation` (`1 < 2 && !is_confirmed`) and is deferred (`replies[1].completion = Some(Done)`).
-   - On `rev = 2` (`Sync`), `RoomRuntime::reconcile_with_pairs` keeps `A1`'s `(provider -> viewer)` `watch_bytes` branch across disconnect recovery (`provider` is still in `endpoints`).
-   - In `accept_host` on `output2`: `A1` is added to local `unadmitted` at line `1655`, **then `valid_byte_tree` at lines `1838-1856` checks `A1`'s `(provider -> viewer)` edge**: `confirmed_or_retired` is `false` and `previous_view` has no `A1` branch (since `S1` was never admitted), so **`accept_host` returns `Err("invalid_room_projection")` before lines `1948-1955` ever strip `A1` or write `binding.unadmitted`.**
+### Path A — `link_state: "failed"` when no other active flow / byte edge remains on `room.projection()`
+Because Domain already stripped `A1`'s edge from `room.projection()`, `RemoteRoom::failed_pair` (`crates/core/src/remote.rs:627-647`) sees neither a flow nor a byte edge for that pair, returns `false`, and **never records `(first, second)` in `binding.failed_pairs` or notifies `RoomHost`**. Meanwhile `reconcile_transports` replaces the failed pair with a **fresh unconfirmed pair (`was_confirmed = false`)**. On the next writer turn, `RoomHost` still emits `A1`'s retained branch, where `confirmed_or_retired == false`, `previous_view == false`, and `self.transports.recovering(...) == false` → **`accept_host` returns `Err("invalid_room_projection")`.**
 
-### Observed Breakage on All 4 Checks (Reproduced Live)
-1. **First `Unknown` result never arrives:** `output2` returns `Event::Error { code: "invalid_room_projection" }`; `"source1"` receives neither `Unknown` nor `Done` (`got_reply1 = false`), so the Browser `setWatchByteSource` `catch` cleanup (`src/client/channel/session.ts:3679`) does not fire from the reply.
-2. **Writer's next command is stranded:** Sending `browse` (`requestId = "browse1"`) immediately afterward also fails with `Err("invalid_room_projection")` (`got_browse_reply = false`), leaving `"browse1"` stuck in `binding.replies` with `completion: None`.
-3. **If Browser cleanup (`SetWatchByteSource(A1, null)`) runs while offline:** Clearing `A1`'s `watch_bytes` lets that turn pass, **and because `binding.unadmitted` was never populated, `settle_reply` wrongly settles `"source1"` as `ReplyResult::Done` instead of `Unknown`!**
-4. **After `provider` rejoins:** The rejoin `Sync` still fails with `Err("invalid_room_projection")` while `(provider, viewer)` is unconfirmed (`err_rejoin = true`). Once the unrelated activity (`A2` or Voice) re-confirms `(provider, viewer)`, **`binding.unadmitted` is still empty so `A1`'s unadmitted `S1` is silently revived (`revives_s1 = true`, `settled_source1_as_done = true`)**, while `"browse1"` remains stranded (`settled_browse = false`).
+Reproduced live across all three setups:
+1. **P2P shared Voice** (exact setup of `crates/core/tests/watch.rs:684`, Voice joined with no active publication/flow):
+   - **`link_state: "failed"` before reselect:** `app` rejoins → `viewer` reports `link_state: "failed"` on `(provider, viewer)` → `owner` reselects `S1`.
+     - **Observed Browser / viewer state:** `SetWatchByteSource(A1, S1)` itself gets `Event::Error { code: "invalid_room_projection" }` and **no `Reply` (`None`)**; `viewer` remains stuck at `A1.byte_source == None`.
+   - **`link_state: "failed"` after reselect (before confirmation):** `app` rejoins → `owner` reselects `S1` (`ReplyResult::Done`, `viewer` sees `A1.byte_source == Some(S1)` and `A1.upstream == None`) → `viewer` reports `link_state: "failed"` on `(provider, viewer)` (a new unconfirmed pair is created) → `owner` sends `browse` (`requestId = "b4"`).
+     - **Observed Browser / viewer state:** `browse` gets `Event::Error { code: "invalid_room_projection" }` and **no `Reply` (`None`)**, stranding writer room commands while `A1` sits unconfirmed.
+2. **Pure Watch P2P (separate Watch `A2`, no Voice):**
+   - `app` rejoins → `owner` reselects `S1` (`Done`) → `owner` stops `A2` (`stop_watch(A2)`, `Done`) → `viewer` reports `link_state: "failed"` on `(provider, viewer)` → `owner` sends `browse`.
+   - **Observed Browser / viewer state:** `browse` gets `Event::Error { code: "invalid_room_projection" }` and **no `Reply` (`None`)**.
+3. **Service Relay (`files: Required`, `voice: Required`):**
+   - Voice publish → confirm `(provider, service)` and `(service, viewer)` → unpublish Voice (confirmed pairs remain, no flow) → `A1` selects `S1` & loses `app` → `app` rejoins → `owner` reselects `S1` (`Done`) → `service` reports `link_state: "failed"` on `(provider, service)` → `owner` sends `browse`.
+   - **Observed Browser / viewer state:** `browse` gets `Event::Error { code: "invalid_room_projection" }` and **no `Reply` (`None`)**.
 
-### Clean Fix Direction
-- In `crates/core/src/channel.rs`: do not reject `watch_trees` edges (lines `1838-1856`) for any `activity` already collected in `unadmitted` (whose `watch_bytes` and `byte_source` are unconditionally stripped at lines `1948-1953`). Keeping the non-edge structural checks in lines `1722-1739` preserves safety while letting P2P, multi-hop, and service-relay `unadmitted` turns settle cleanly.
-- *(Note: `self.reconcile(now)` → `prune_projection` at `remote.rs:412` already clears `view.transit_endpoint` and `relay_session_ids` if `service` was only transiting the stripped `unadmitted` activity.)*
-- **Hygiene note:** After lines `1948-1953` strip `unadmitted` `watch_bytes`, re-filtering `output.projection.delivery_frontiers` against `output.projection.requested_pairs(policy, service)` (mirroring `room.rs:617-621`) prevents a stale `waiting` frontier for the stripped activity from surviving into `discovery.rs`.
+### Path B — Clean pair retirement (ZERO `link_state: "failed"`) under `TransitPolicy::uniform(TransitMode::Required)`
+Reproduced live with default `StandbyScope::Channel` and `TransitPolicy::uniform(TransitMode::Required)`:
+1. Service Relay + separate Watch `A2` establishes confirmed `(provider, service)` and `(service, viewer)`.
+2. `A1` selects `S1`, `app` disconnects before acceptance (`A1` settles `Unknown`, `unadmitted`).
+3. `owner` stops `A2` cleanly (`stop_watch(A2)`), `app` rejoins, `owner` reselects `S1` (no `link_state: "failed"` at all).
+4. **Observed Browser / viewer state:** `SetWatchByteSource(A1, S1)` itself gets `Event::Error { code: "invalid_room_projection" }` and **no `Reply` (`None`)**.
+   - *Why:* Under `TransitPolicy::uniform(TransitMode::Required)`, `peer_standby` is `false` (`crates/core/src/channel/discovery.rs:700`), so stopping `A2` leaves zero projected demand and `reconcile_transports` cleanly retires the old confirmed pair(s) (no entry in `transports.failures()`, no `PairFailed` to `RoomHost`). On reselect, `RoomHost` still emits `A1`'s retained `provider -> service -> viewer` branch, failing `!admitted` (`channel.rs:1848`) or `!recovering` (`channel.rs:1856`).
 
----
-
-## 2. Secondary Counterexample (MEDIUM — Skipped `StopWatch` + Same-ID `StartWatch`)
-
-Reproduced live at `42db2be73`:
-1. `StartWatch(A1, Some(S1))` loses `provider` before acceptance → `binding.unadmitted = {(owner, A1, S1)}`, `owner` receives `Unknown`.
-2. `provider` rejoins (`provider.connected = true`).
-3. `owner` sends `StopWatch(A1)` (`rev = k`), then a fresh `StartWatch(A1, Some(S1))` (`rev = k + 1`, reusing `A1` and `S1`), and an unrelated link fails (`rev = k + 2`, bumping `projection_floor = k + 2`) before `output(k)` and `output(k + 1)` reach Domain.
-4. Both `output(k)` and `output(k + 1)` take the early return at `channel.rs:1547`, so `binding.unadmitted` is never cleared by `StopWatch(A1)`. Covering `output(k + 2)` enters `selected_source` (`remote.rs:121`: `Some(RoomResult::WatchReady { .. }) => !self.unadmitted.contains(key)`), returns `false`, **falsely strips `S1`, and replies `Unknown` to the brand-new `StartWatch`.**
-
-*(In the real Browser UI, `commitWatch` generates a new UUID on replacements and closes the add selection after `WatchAddInterrupted`, so this primarily affects Core contract callers reusing `activity_id` across a deferred `StopWatch`.)*
+### Secondary Consequence of Retaining `watch.bytes` in `RoomHost`
+While `RoomHost` retains `A1`'s detached edge in `watch.bytes`, `RoomRuntime::reconcile_with_pairs` (`crates/core/src/room.rs:1731-1733`) treats `viewer` as already routed (`waiting(&receivers) == false`, no `delivery_frontier` emitted). If the recovering direct pair later fails and requires relay fallback (peer helper or service relay), `RoomHost` will not emit a frontier or reroute `A1` onto the healthy relay path unless `RoomHost` is also told to retire that failed pair/branch.
 
 ---
 
-## 3. What Passed Cleanly at `42db2be73`
+## 3. Clean Root-Cause Fix Direction
 
-- When no pre-existing confirmed pair touches `(provider, viewer)` / `(provider, service)` (and for `StartWatch` where no viewer has joined `A1` yet — even when unrelated `A2` has an admitted `S2` and a confirmed pair `(provider, viewer)`):
-  - `output1` / covering `Sync` settles the first selection cleanly with `ReplyResult::Unknown`, leaves unrelated `A2` intact, and never revives `S1` on out-of-order `Sync` after rejoin.
-  - Tracing the real Browser paths in `src/client/channel/session.ts` & `src/client/channel/stage.ts` (`commitWatch` → `stage.releaseHostWatch(candidate, false)` → `finishSelection` + `stop_watch`; `setWatchByteSource` on `AppPageMedia` → `page.stopMedia()` + `set_watch_byte_source(null)`): cleanup clears `binding.unadmitted`, unrelated `A2` recovers after rejoin, and both re-selection and the writer's next command succeed.
-  - Existing `crates/core` `room_access` (31/31), `room_app_helper` (4/4), and `watch` (20/20) suites all passed locally at `42db2be73`.
+Both Path A and Path B come from the single writer/domain divergence: Domain strips `A1`'s edges locally (`unadmitted` / `stale_watch_edges`) while `RoomHost` keeps `A1`'s `ByteTree` branch and `accept_host` assumes `self.transports.recovering(...)` holds until confirmation.
+
+Two complementary pieces close this cleanly without disturbing an active recovering `A2`:
+1. **Track suppressed/detached watch edges on `Binding`** (keyed by `(activity_id, source, parent, child)` from `unadmitted` and `stale_watch_edges`, retained while unconfirmed and still emitted by the writer):
+   - In `RemoteRoom::failed_pair`: treat a pair carrying a tracked detached watch edge as affected (so `binding.failed_pairs` / `retire_routes` notifies `RoomHost` to drop its stale `ByteTree` branch and emit fresh frontiers / reroute onto fallback paths).
+   - In `accept_host`: allow detaching a previously tracked detached edge into `stale_watch_edges` even if the underlying pair was cleanly retired (`!admitted`, Path B) or replaced (`was_confirmed = false`, Path A) before `RoomHost` drops it — still never publishing an unconfirmed route.
+2. *(Optional / even cleaner parity)* If `RoomHost` also retires/clears a watch branch when its pair is cleanly dropped or when Domain notifies `failed_pair` for a detached edge, writer and Domain stay aligned on `delivery_frontiers` and relay repair too.

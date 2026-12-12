@@ -35,6 +35,7 @@ import { describeVoiceConnection, voiceConnectionDetails } from "../room-voice/V
 import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-voice/RoomVoicePanel";
 import { getRuntimeCapabilities } from "../lib/api";
 import { ConnectionDetails } from "../components/living/ConnectionDetails";
+import { CardLabel } from "../components/living/RoomCard";
 import { RoomLinkChip, currentRoomUrl } from "../components/living/RoomLinkChip";
 import { TelarBroadcast } from "../components/living/TelarBroadcast";
 import { PawnDetail } from "../components/living/PawnDetail";
@@ -2617,6 +2618,7 @@ export function ViewerPage({
               {hostOfferFailed && (!hostOffer || hostOffer.idleOnly) && (
                 <p className="lr-interaction-status" role="alert">{t("handoff.takeUnavailable")}</p>
               )}
+              {singleRoom && <CardLabel icon="user" label={t("telar.nickname")} />}
               <form
                 className="lr-row-group lr-group-name lr-viewer-self-slot"
                 onSubmit={(event) => {

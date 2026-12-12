@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { CardLabel } from "../src/client/components/living/RoomCard";
 import { RoomLinkChip, roomLinkLabel } from "../src/client/components/living/RoomLinkChip";
 import { INTERACTION_PAGES, interactionPage, interactionToggle } from "../src/client/components/living/interaction-pages";
 import { TelarBroadcast } from "../src/client/components/living/TelarBroadcast";
@@ -71,6 +72,23 @@ describe("room link chip", () => {
     expect(markup).toContain('class="lr-lcd lr-link-chip"');
     expect(markup).toContain("/s/AbC12");
     expect(markup).toContain("<button");
+  });
+
+  it("captions the link with a URL label above it", () => {
+    const markup = renderToStaticMarkup(createElement(RoomLinkChip, { url: "https://telar.ncls.cc/s/AbC12" }));
+    expect(markup).toContain("lr-card-label");
+    expect(markup).toContain("URL da sala");
+    expect(markup.indexOf("lr-card-label")).toBeLessThan(markup.indexOf("lr-link-chip"));
+  });
+});
+
+describe("card labels", () => {
+  it("renders a small uppercase caption with an icon", () => {
+    const markup = renderToStaticMarkup(createElement(CardLabel, { icon: "user", label: "Nickname" }));
+    expect(markup).toContain("lr-card-label");
+    expect(markup.indexOf("<svg")).toBeLessThan(markup.indexOf("Nickname"));
+    const css = readFileSync("src/client/styles.css", "utf8");
+    expect(css).toMatch(/\.lr-card-label\s*\{[^}]*text-transform:\s*uppercase/);
   });
 });
 

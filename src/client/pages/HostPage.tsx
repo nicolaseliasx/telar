@@ -40,6 +40,7 @@ import { useRoomVoiceMetrics, useRoomVoiceSnapshot } from "../room-voice/use-roo
 import { describeVoiceConnection, voiceConnectionDetails } from "../room-voice/VoiceConnectionDetails";
 import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-voice/RoomVoicePanel";
 import { shouldOpenRoomVoice } from "../room-voice/open-on-live";
+import { CardLabel } from "../components/living/RoomCard";
 import { RoomLinkChip, currentRoomUrl } from "../components/living/RoomLinkChip";
 import { HostAudio } from "../media/host-audio";
 import { browserCaptureDevices } from "../media/capture-devices";
@@ -4601,6 +4602,7 @@ export function HostPage({
                   <b>{t(singleRoom ? "telar.live" : "handoff.currentHost")}</b>
                 </span>
               )}
+              {singleRoom && <CardLabel icon="user" label={t("telar.nickname")} />}
               <div className="lr-row-group lr-group-name lr-host-identity-slot">
                 {editingDisplayName ? (
                   <form

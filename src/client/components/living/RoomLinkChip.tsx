@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import { Tooltip } from "./Tooltip";
+import { CardLabel } from "./RoomCard";
 
 /** The address of the room being viewed, without query or fragment. */
 export function currentRoomUrl(): string {
@@ -32,7 +33,8 @@ export function RoomLinkChip({ url }: { url: string }) {
   }
 
   const feedback = state === "copied" ? t("common.copied") : state === "failed" ? t("common.copyFailed") : "";
-  return (
+  return (<>
+    <CardLabel icon="link" label={t("telar.roomUrl")} />
     <span className="lr-lcd lr-link-chip" role="group" aria-label={`${t("telar.roomLink")} ${url}`}>
       <span className="lr-link-chip-text" dir="ltr" title={url}>{roomLinkLabel(url)}</span>
       <Tooltip kind={state === "failed" ? "copy-failed" : "hint-copy-code"}
@@ -46,5 +48,5 @@ export function RoomLinkChip({ url }: { url: string }) {
       </Tooltip>
       <span className="visually-hidden" role="status" aria-live="polite">{feedback}</span>
     </span>
-  );
+  </>);
 }

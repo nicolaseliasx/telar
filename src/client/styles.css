@@ -934,6 +934,10 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-lcd button:hover { background: #ffffff22; }
 .lr-link-chip { max-width: 100%; min-width: 0; box-sizing: border-box; gap: 6px; padding-inline: 10px 6px; letter-spacing: .1em; text-indent: 0; }
+.lr-card-label {
+  display: inline-flex; align-items: center; gap: 6px; margin-bottom: -2px;
+  color: var(--muted); font: 700 11px/1 var(--font); letter-spacing: .08em; text-transform: uppercase;
+}
 .lr-link-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lr-lcd-roll { display: inline-flex; overflow: hidden; }
 .lr-lcd-roll span { display: inline-block; animation: lr-roll .34s var(--spring) both; }

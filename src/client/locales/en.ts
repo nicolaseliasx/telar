@@ -639,6 +639,7 @@ export const en: Record<CopyKey, string> = {
   "telar.resumeWatching": "Voltar a assistir",
   "telar.stoppedWatching": "Você parou de assistir {name}. Toque para voltar.",
   "telar.broadcasting": "{name} está transmitindo",
+  "telar.liveBadge": "LIVE",
   "telar.roomLink": "Link da sala",
   "telar.switch": "Trocar o que está telando",
   "telar.discordInstall": "Add bot to Discord",

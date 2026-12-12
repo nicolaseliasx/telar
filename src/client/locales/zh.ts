@@ -639,6 +639,7 @@ export const zh = {
   "telar.resumeWatching": "继续观看",
   "telar.stoppedWatching": "你已停止观看 {name}，点击继续。",
   "telar.broadcasting": "{name} 正在共享",
+  "telar.liveBadge": "直播",
   "telar.roomLink": "房间链接",
   "telar.switch": "切换共享内容",
   "telar.discordInstall": "添加 Discord 机器人",

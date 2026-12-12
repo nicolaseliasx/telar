@@ -2239,7 +2239,10 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   min-width: 0; max-width: calc(100% - 8px); margin: 0 8px 8px 8px; box-sizing: border-box;
   background: var(--surface-glaze) var(--paper-translucent);
 }
-.lr-broadcast > svg { flex: none; color: var(--muted); }
+.lr-live-badge {
+  flex: none; padding: 3px 7px; border-radius: 5px; background: #e53935; color: #fff;
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / .85); font: 800 11px/1 var(--font); letter-spacing: .04em;
+}
 .lr-broadcast-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: 13px; }
 .lr-broadcast .lr-btn { flex: none; width: var(--control-compact-size); min-width: 0; padding: 0; }
 @media (max-width: 900px) {
@@ -2283,12 +2286,14 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-room-sidebar .lr-host-diagnostics-slot { border: 0; padding-inline-start: 0; }
 .lr-room-sidebar .lr-host-controls,
 .lr-room-sidebar .lr-couch { margin-top: 0; }
+.lr-room-sidebar .lr-couch { width: 100%; }
 .lr-room.is-theater > .lr-room-sidebar { display: none; }
 button.lr-name-tag { background: transparent; }
 
 @media (min-width: 1000px) {
   .lr-room:has(> .lr-room-sidebar):not(.is-theater) {
-    grid-template-columns: clamp(240px, 20vw, 320px) minmax(0, 1fr);
+    /* The couch seats three per bench from 280px of content; the scrolling column spends 20px on gutters. */
+    grid-template-columns: clamp(304px, 20vw, 320px) minmax(0, 1fr);
   }
 
   .lr-room:not(.is-theater) > .lr-scene { grid-column: 2; grid-row: 1; }

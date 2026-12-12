@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { RoomLinkChip, roomLinkLabel } from "../src/client/components/living/RoomLinkChip";
 import { INTERACTION_PAGES, interactionPage, interactionToggle } from "../src/client/components/living/interaction-pages";
+import { TelarBroadcast } from "../src/client/components/living/TelarBroadcast";
 import { alignedPanelPoint } from "../src/client/components/living/panel-alignment";
 import { shouldOpenRoomVoice, voiceActionAvailable } from "../src/client/room-voice/open-on-live";
 
@@ -21,8 +22,12 @@ describe("room sidebar layout", () => {
   });
 
   it("gives the video the pixels the compact sidebar frees", () => {
-    expect(css).toMatch(/grid-template-columns:\s*clamp\(240px,\s*20vw,\s*320px\)\s+minmax\(0,\s*1fr\)/);
+    expect(css).toMatch(/grid-template-columns:\s*clamp\(304px,\s*20vw,\s*320px\)\s+minmax\(0,\s*1fr\)/);
     expect(css).toMatch(/\.lr-room-sidebar\s+\.lr-row\s*\{[^}]*padding:\s*8px 10px/);
+  });
+
+  it("lets the couch use the whole column so three people share one bench", () => {
+    expect(css).toMatch(/\.lr-room-sidebar\s+\.lr-couch\s*\{[^}]*width:\s*100%/);
   });
 
   it("centers the identity card content", () => {
@@ -130,5 +135,22 @@ describe("interactions panel alignment", () => {
     expect(alignedPanelPoint({ ...layout, wide: false })).toBeNull();
     expect(alignedPanelPoint({ ...layout, sidebar: null })).toBeNull();
     expect(alignedPanelPoint({ ...layout, tv: undefined })).toBeNull();
+  });
+});
+
+describe("who-is-sharing pill", () => {
+  const markup = renderToStaticMarkup(createElement(TelarBroadcast, { name: "Visitante", watching: true, onToggle: () => {} }));
+
+  it("shows a LIVE badge before the sharer's name instead of the TV icon", () => {
+    expect(markup).toContain('class="lr-live-badge"');
+    expect(markup).toContain(">LIVE<");
+    expect(markup.indexOf("lr-live-badge")).toBeLessThan(markup.indexOf(">Visitante<"));
+    expect(markup.indexOf("lr-live-badge")).toBeLessThan(markup.indexOf("<svg"));
+  });
+
+  it("paints the badge red with white letters", () => {
+    const css = readFileSync("src/client/styles.css", "utf8");
+    expect(css).toMatch(/\.lr-live-badge\s*\{[^}]*background:\s*#e5/);
+    expect(css).toMatch(/\.lr-live-badge\s*\{[^}]*color:\s*#fff/);
   });
 });

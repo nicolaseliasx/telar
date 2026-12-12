@@ -1517,7 +1517,7 @@ impl Channel {
         id: &str,
         session: Uuid,
         connection: Uuid,
-        output: HostOutput,
+        mut output: HostOutput,
         now: u64,
     ) -> Result<HostAcceptance, &'static str> {
         let binding = self.host_binding(id, session, connection, output.binding_id, output.revision)?;
@@ -1602,6 +1602,7 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         let mut watch_ids = BTreeSet::new();
+        let mut unadmitted = BTreeSet::new();
         for activity in &projection.watch_activities {
             let viewers: BTreeSet<_> = activity.viewers.iter().map(|viewer| viewer.session_id).collect();
             let subscribed: BTreeSet<_> = projection
@@ -1640,10 +1641,20 @@ impl Channel {
                             && previous.byte_source.as_ref() == Some(source)
                     })
                 });
-                if !endpoints.get(&source.session_id).is_some_and(|endpoint| {
-                    endpoint.can_use_peer_transport && endpoint.member.user_id == activity.user_id && (endpoint.connected || retained)
-                }) || !participant(&source.session_id) {
+                let provider = endpoints.get(&source.session_id).ok_or("invalid_room_projection")?;
+                if !provider.can_use_peer_transport || provider.member.user_id != activity.user_id || !participant(&source.session_id) {
                     return Err("invalid_room_projection");
+                }
+                if !retained && (!provider.connected || !binding.unadmitted.is_empty()) {
+                    let key = (activity.session_id, activity.id, source.clone());
+                    let pending = binding.unadmitted.contains(&key);
+                    let selected = binding.selected_source(&output, &key);
+                    if !provider.connected && !selected && !pending {
+                        return Err("invalid_room_projection");
+                    }
+                    if !provider.connected || pending && !selected {
+                        unadmitted.insert(key);
+                    }
                 }
             }
         }
@@ -1930,7 +1941,16 @@ impl Channel {
                         !projection.views.contains_key(&s.id) && users.contains(&s.user_id)))
         };
         let restoring_routes = !binding.routes_current();
+        // Keep the rest of the writer's turn, but never project an unadmitted
+        // source or any branch of its byte tree.
+        for (_, activity, _) in &unadmitted {
+            for view in output.projection.views.values_mut() {
+                view.watch_bytes.retain(|plan| plan.activity_id != *activity);
+            }
+            output.projection.watch_activities.iter_mut().find(|a| a.id == *activity).unwrap().byte_source = None;
+        }
         let room = self.remote.get_mut(id).unwrap();
+        room.binding_mut().unwrap().unadmitted = unadmitted;
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
         let unchanged_projection = room.apply_output(output.revision, output.projection, scoped.then_some(&self.identity));

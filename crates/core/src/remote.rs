@@ -3,7 +3,7 @@ use crate::{
     host::*,
     identity::{Endpoint, Member},
     transport::pair,
-    wire::{ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery},
+    wire::{Command, ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery, WatchByteSource},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -22,6 +22,9 @@ pub(crate) struct Binding {
     read_floor: u64,
     applied_revision: u64,
     replies: BTreeMap<u64, ReplyOwner>,
+    // The writer may repeat a selection after the provider went offline
+    // before admission. Only a fresh selection can revive that exact resource.
+    pub(crate) unadmitted: BTreeSet<(Uuid, Uuid, WatchByteSource)>,
     failed_pairs: BTreeMap<(Uuid, Uuid), u64>,
 }
 
@@ -88,6 +91,28 @@ impl Binding {
 
     pub(crate) fn reply(&self, revision: u64) -> Option<&ReplyOwner> {
         self.replies.get(&revision)
+    }
+
+    // A StartWatch retry preserves the existing selection. After a failed
+    // admission only a successful SetWatchByteSource can select it again.
+    pub(crate) fn selected_source(
+        &self, output: &HostOutput, key: &(Uuid, Uuid, WatchByteSource),
+    ) -> bool {
+        self.replies.range(..=output.revision).any(|(&revision, request)| {
+            let ReplyOwner::Request { context, source: Some((id, source)), completion, .. } = request
+                else { return false; };
+            if (context.session_id, *id) != (key.0, key.1) || source != &key.2 { return false; }
+            let result = if revision == output.revision {
+                output.reply.as_ref().map(|reply| &reply.result)
+            } else {
+                completion.as_ref()
+            };
+            match result {
+                Some(RoomResult::Done) => true,
+                Some(RoomResult::WatchReady { .. }) => !self.unadmitted.contains(key),
+                _ => false,
+            }
+        })
     }
 
     /// An output's reply answers what this revision is owed and nothing else: a
@@ -203,14 +228,17 @@ impl Binding {
                 let ReplyOwner::Request {
                     context,
                     completion,
+                    source,
                     ..
                 } = self.replies.remove(&revision).unwrap()
                 else {
                     unreachable!()
                 };
+                let unadmitted = matches!(completion, Some(RoomResult::WatchReady { .. } | RoomResult::Done))
+                    && source.is_some_and(|(id, source)| self.unadmitted.contains(&(context.session_id, id, source)));
                 RoomReply {
                     context,
-                    result: if current {
+                    result: if current && !unadmitted {
                         completion.unwrap()
                     } else {
                         RoomResult::Unknown
@@ -241,6 +269,7 @@ impl Binding {
             read_floor: applied_revision,
             applied_revision,
             replies: Default::default(),
+            unadmitted: Default::default(),
             failed_pairs: Default::default(),
         }
     }
@@ -252,6 +281,7 @@ pub(crate) enum ReplyOwner {
         context: RequestContext,
         member: Member,
         completion: Option<RoomResult>,
+        source: Option<(Uuid, WatchByteSource)>,
         delete: bool,
     },
     RouteWake,
@@ -716,6 +746,7 @@ impl RemoteRoom {
                 read_floor: 0,
                 applied_revision: 0,
                 replies: BTreeMap::new(),
+                unadmitted: BTreeSet::new(),
                 failed_pairs: BTreeMap::new(),
             });
             self.projection = None;
@@ -911,6 +942,15 @@ impl RemoteRoom {
                 context: context.clone(),
                 member: endpoints[&context.session_id].member,
                 completion: None,
+                source: match &action {
+                    HostAction::Command {
+                        command: Command::StartWatch { id, byte_source: Some(source), .. }
+                            | Command::SetWatchByteSource { id, byte_source: Some(source), .. }, ..
+                    } if endpoints.get(&source.session_id).is_some_and(|provider|
+                        provider.online_peer() && provider.member == endpoints[&context.session_id].member) =>
+                        Some((*id, source.clone())),
+                    _ => None,
+                },
                 delete: matches!(
                     &action,
                     HostAction::RemoveHostedRoom { .. }

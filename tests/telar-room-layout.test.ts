@@ -43,6 +43,12 @@ describe("room sidebar layout", () => {
     expect(css).toMatch(/:has\(> \.lr-broadcast\) > \.lr-playback\s*\{\s*grid-area:\s*2 \/ 2/);
   });
 
+  it("keeps the pill on one line and hides it together with the playback bar", () => {
+    expect(css).toMatch(/\.lr-broadcast\s*\{[^}]*flex-wrap:\s*nowrap/);
+    expect(css).toMatch(/\.lr-broadcast\s*\{[^}]*max-width:\s*calc\(100% - 16px\)/);
+    expect(css).toMatch(/\.lr-tv-screen:has\(> \.lr-playback\.is-hidden\)\s*>\s*\.lr-broadcast\s*\{[^}]*opacity:\s*0/);
+  });
+
   it("keeps the room link chip in the LCD palette", () => {
     expect(css).toMatch(/\.lr-lcd\s*\{[^}]*background:\s*var\(--lcd\)/);
     expect(css).toMatch(/\.lr-lcd\s*\{[^}]*font-size:\s*24px/);

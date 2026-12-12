@@ -2227,6 +2227,31 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
   .lr-tv-screen .lr-comic-tip { max-width: min(62vw, var(--tooltip-max-width, calc(100vw - 16px))); }
 }
 
+/* Who is sharing: a pill beside the playback bar; the bar keeps the centre column. */
+.lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) { grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr) auto minmax(0, 1fr); }
+.lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > video,
+.lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast)::after { grid-area: 1 / 1 / 3 / 4; }
+.lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > .lr-tv-overlay { grid-area: 1 / 1 / 2 / 4; }
+.lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > .lr-playback { grid-area: 2 / 2; }
+.lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > .lr-remote-input-surface { grid-area: 1 / 1 / 3 / 4; }
+.lr-broadcast {
+  grid-area: 2 / 1; justify-self: end; z-index: 4; display: inline-flex; align-items: center; gap: 8px;
+  min-width: 0; max-width: calc(100% - 8px); margin: 0 8px 8px 8px; box-sizing: border-box;
+  background: var(--surface-glaze) var(--paper-translucent);
+}
+.lr-broadcast > svg { flex: none; color: var(--muted); }
+.lr-broadcast-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; font-size: 13px; }
+.lr-broadcast .lr-btn { flex: none; width: var(--control-compact-size); min-width: 0; padding: 0; }
+@media (max-width: 900px) {
+  .lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) { grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+  .lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > video,
+  .lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast)::after,
+  .lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > .lr-remote-input-surface { grid-area: 1 / 1 / 3 / 2; }
+  .lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > .lr-tv-overlay { grid-area: 1 / 1 / 2 / 2; }
+  .lr-tv-screen:has(> .lr-playback):has(> .lr-broadcast) > .lr-playback { grid-area: 2 / 1; }
+  .lr-broadcast { grid-area: 3 / 1; justify-self: center; margin: 0 8px 8px; }
+}
+
 /* append-sink: workflow agents append new rules ABOVE this line. */
 
 .lr-room:has(> .lr-room-sidebar):not(.is-theater) {

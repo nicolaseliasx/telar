@@ -4,6 +4,7 @@ import { useCopy } from "../../ui/copy";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { usePanelWindow, panelWindowAPI, SurfaceDocument } from "../../ui/panel-window";
 import { Tooltip } from "./Tooltip";
+import { alignedPanelPoint } from "./panel-alignment";
 import "./floating-panel.css";
 
 const PANEL_SIZE = { width: 340, height: 440 };
@@ -12,12 +13,14 @@ type PanelGesture = "move" | "nw" | "se";
 type PanelChange = { x: number; y: number } | { rect: DOMRect; corner: "nw" | "se"; dx: number; dy: number };
 
 /** Native visibility owns the shell; content owns its session, draft and reading position. */
-export function FloatingPanel({ id, trigger, title, icon, compact = false, anchorOnOpen = false, detachable = false, startAtLeft = false, className = "", children, onOpenChange }: {
+export function FloatingPanel({ id, trigger, title, icon, compact = false, anchorOnOpen = false, detachable = false, startAtLeft = false, alignToLayout = false, className = "", children, onOpenChange }: {
   id: string; trigger: string | RefObject<HTMLElement | null>; title: string; icon: GlyphName; compact?: boolean; className?: string;
   anchorOnOpen?: boolean;
   detachable?: boolean;
   /** First placement hugs the left edge; later drags keep the chosen spot. */
   startAtLeft?: boolean;
+  /** Opens lined up with the room's side column and TV bottom when the two-column layout is showing. */
+  alignToLayout?: boolean;
   children: ReactNode; onOpenChange?: (open: boolean, ownerDocument: Document) => void;
 }) {
   const { t, vis } = useCopy();
@@ -136,6 +139,15 @@ export function FloatingPanel({ id, trigger, title, icon, compact = false, ancho
     const resize = () => place();
     placePanel.current = place;
     place();
+    if (alignToLayout) {
+      const aligned = alignedPanelPoint({
+        wide: window.matchMedia("(min-width: 1000px)").matches,
+        sidebar: document.querySelector(".lr-room-sidebar")?.getBoundingClientRect(),
+        tv: document.querySelector(".lr-tv")?.getBoundingClientRect(),
+        panelHeight: panel.offsetHeight, top: (viewport?.offsetTop ?? 0) + 12,
+      });
+      if (aligned) place(aligned);
+    }
     // Contextual palettes start beside their invoker, then use the same free
     // movement owner. Retargeting an open palette must not undo a user's drag.
     const anchor = anchorOnOpen && getTrigger()?.getBoundingClientRect();

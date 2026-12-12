@@ -352,3 +352,9 @@ The Host Browser may persist its creation preferences, including policy and an
 optional room password. Raw Viewer grants never enter `localStorage`, cookies,
 queries, server logs, or SQLite. Credentials, passwords, and invitation URLs are
 never committed to the repository.
+
+A viewer sees a pill beside the playback bar naming who is sharing, with a button
+to stop watching: the picture and sound stop for that viewer only, while the room
+and its voice stay, and the same button resumes it. The sharer does not see their
+own picture by default (an eye button in the bar shows it) and never hears it.
+The Interactions panel opens aligned with the side column and the TV bottom.

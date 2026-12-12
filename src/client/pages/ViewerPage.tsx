@@ -36,6 +36,7 @@ import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-vo
 import { getRuntimeCapabilities } from "../lib/api";
 import { ConnectionDetails } from "../components/living/ConnectionDetails";
 import { RoomLinkChip, currentRoomUrl } from "../components/living/RoomLinkChip";
+import { TelarBroadcast } from "../components/living/TelarBroadcast";
 import { PawnDetail } from "../components/living/PawnDetail";
 import { Lcd } from "../components/living/RoomChip";
 import { RouteTree } from "../components/living/RouteTree";
@@ -263,6 +264,20 @@ export function ViewerPage({
   const aloneInRoom = selfPeerId !== null && participantPresence?.length === 1 &&
     participantPresence[0].role === "viewer" && participantPresence[0].peerId === selfPeerId;
   const hostSharing = presentationState.host === "online" || presentationState.host === "paused";
+  // Stopping only ends this viewer's looking and listening; the room and its voice stay.
+  const [watching, setWatching] = useState(true);
+  useEffect(() => { if (!hostSharing) setWatching(true); }, [hostSharing]);
+  useEffect(() => {
+    const stream = remoteMedia?.stream;
+    if (!stream) return;
+    const apply = () => stream.getTracks().forEach(track => { track.enabled = watching; });
+    apply();
+    stream.addEventListener("addtrack", apply);
+    return () => {
+      stream.removeEventListener("addtrack", apply);
+      stream.getTracks().forEach(track => { track.enabled = true; });
+    };
+  }, [remoteMedia?.stream, watching]);
 
   function clearParticipantPresence(): void {
     setParticipantPresence(null);
@@ -2466,6 +2481,8 @@ export function ViewerPage({
                 if (video && binding) attemptPlayback(video, binding);
               }}
             />
+            {singleRoom && hostSharing && <TelarBroadcast name={hostDisplayName ?? t("common.host")}
+              watching={watching} onToggle={() => setWatching(value => !value)} />}
             {showTelarInStage ? (
               <div className="lr-tv-overlay lr-telar-action">
                 <Btn id="telar-start" icon="cast" cap="telar.start" title="telar.start" tone="primary"
@@ -2473,6 +2490,11 @@ export function ViewerPage({
                 {singleRoom.notice && <p role="status">{t(singleRoom.notice)}</p>}
               </div>
             ) : <>
+              {singleRoom && hostSharing && !watching && (
+                <StageOverlay dim icon="eyeOff" comic="preview-paused" tone="warn"
+                  message={t("telar.stoppedWatching", { name: hostDisplayName ?? t("common.host") })}
+                  onActivate={() => setWatching(true)} />
+              )}
               {presentation.overlay === "blocking" && (
                 <StageOverlay
                   dim

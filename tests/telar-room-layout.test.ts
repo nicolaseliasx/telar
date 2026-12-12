@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import { RoomLinkChip, roomLinkLabel } from "../src/client/components/living/RoomLinkChip";
 import { INTERACTION_PAGES, interactionPage, interactionToggle } from "../src/client/components/living/interaction-pages";
+import { alignedPanelPoint } from "../src/client/components/living/panel-alignment";
 import { shouldOpenRoomVoice, voiceActionAvailable } from "../src/client/room-voice/open-on-live";
 
 vi.mock("react-dom", async (importOriginal) => ({
@@ -30,6 +31,11 @@ describe("room sidebar layout", () => {
 
   it("centers the transmitting host's name above the room link", () => {
     expect(css).toMatch(/\.lr-room-sidebar\s+:is\(\.lr-host-summary-row,\s*\.lr-viewer-summary-row\)\s*\{[^}]*align-items:\s*center/);
+  });
+
+  it("puts the who-is-sharing pill beside the playback bar", () => {
+    expect(css).toMatch(/\.lr-broadcast\s*\{[^}]*grid-area:\s*2 \/ 1/);
+    expect(css).toMatch(/:has\(> \.lr-broadcast\) > \.lr-playback\s*\{\s*grid-area:\s*2 \/ 2/);
   });
 
   it("keeps the room link chip in the LCD palette", () => {
@@ -106,5 +112,23 @@ describe("interactions panel size", () => {
   it("opens smaller than the generic floating window", () => {
     const source = readFileSync("src/client/components/living/FloatingPanel.tsx", "utf8");
     expect(source).toMatch(/PANEL_SIZE = \{ width: 340, height: 440 \}/);
+  });
+});
+
+describe("interactions panel alignment", () => {
+  const layout = { wide: true, sidebar: { left: 26 }, tv: { bottom: 596 }, panelHeight: 440, top: 12 };
+
+  it("lines up with the side column and the TV bottom", () => {
+    expect(alignedPanelPoint(layout)).toEqual({ x: 26, y: 156 });
+  });
+
+  it("never opens above the viewport margin", () => {
+    expect(alignedPanelPoint({ ...layout, tv: { bottom: 300 } })).toEqual({ x: 26, y: 12 });
+  });
+
+  it("leaves narrow or unmeasured layouts to the default corner", () => {
+    expect(alignedPanelPoint({ ...layout, wide: false })).toBeNull();
+    expect(alignedPanelPoint({ ...layout, sidebar: null })).toBeNull();
+    expect(alignedPanelPoint({ ...layout, tv: undefined })).toBeNull();
   });
 });

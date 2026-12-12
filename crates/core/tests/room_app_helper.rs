@@ -163,9 +163,9 @@ fn scoped_pending_command_survives_linked_app_limit_and_unlink_without_syncing_u
     }
 
     // Before writer_grants() includes the member (pipelined entry+command), only the acting
-    // session is tracked via binding.replies. A limit change, resume, unlink, or peer-transport
-    // withdrawal on the linked partner must still cover the target room and skip unrelated rooms.
-    for case in ["limit", "resume", "unlink", "withdraw_peer_transport"] {
+    // session is tracked via binding.replies. A limit change, resume, unlink, peer-transport
+    // withdrawal, or Leave on the linked partner must still cover the target room and skip unrelated rooms.
+    for case in ["limit", "resume", "unlink", "withdraw_peer_transport", "browser_leave", "app_leave"] {
         let mut net = RoomNetwork::new();
         net.authority.set_room_scoped_presence(true);
         net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
@@ -182,9 +182,9 @@ fn scoped_pending_command_survives_linked_app_limit_and_unlink_without_syncing_u
         let unrelated = net.create(other_host, RoomAccess::Private, true);
         let key = invite_key(&mut net, host, &room);
 
-        let (actor, actor_id) = if case == "unlink" { (app, app_id) } else { (browser, browser_id) };
+        let (actor, actor_id) = if matches!(case, "unlink" | "browser_leave") { (app, app_id) } else { (browser, browser_id) };
         let entry_in = issue(&mut net, actor, json!({"type":"enter_room","roomId":room,"inviteKey":key,"requestId":"enter"}));
-        let override_in = matches!(case, "unlink" | "withdraw_peer_transport")
+        let override_in = matches!(case, "unlink" | "withdraw_peer_transport" | "browser_leave" | "app_leave")
             .then(|| issue(&mut net, actor, json!({"type":"relay_capacity","roomId":room,"capacity":0,"requestId":"cap"})));
         let browse_in = issue(&mut net, actor, json!({"type":"browse","roomId":room,"active":true,"requestId":"browse"}));
 
@@ -199,6 +199,8 @@ fn scoped_pending_command_survives_linked_app_limit_and_unlink_without_syncing_u
                 "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,
                 "sessionId":app_id,"canUsePeerTransport":true,"appForwardingLimit":0,"appForwardingSeq":1})),
             "unlink" => (browser, json!({"type":"set_helper","helperSessionId":null})),
+            "browser_leave" => (browser, json!({"type":"leave"})),
+            "app_leave" => (app, json!({"type":"leave"})),
             _ => (Uuid::new_v4(), json!({"type":"join","name":"App","credential":credential,
                 "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,
                 "sessionId":app_id,"canUsePeerTransport":false,"appForwardingLimit":1,"appForwardingSeq":1})),
@@ -206,6 +208,13 @@ fn scoped_pending_command_survives_linked_app_limit_and_unlink_without_syncing_u
         let covering = net.authority.handle(socket, request(change), 102);
         assert_eq!(synced_rooms(&covering), BTreeSet::from([room.clone()]), "{case}: sync only the tracked room");
         assert!(!synced_rooms(&covering).contains(&unrelated), "{case}: must not sync unrelated room");
+        // Verify writer input visibility stays scoped to the acting session (never leaks the sibling).
+        let sync_input = covering.events.iter().find_map(|(_, event)| match event {
+            Event::HostInput { room_id, input } if room_id == &room => Some(input),
+            _ => None,
+        }).unwrap();
+        let partner_id = if actor_id == app_id { browser_id } else { app_id };
+        assert!(!sync_input.endpoints.contains_key(&partner_id), "{case}: scoped sync must not disclose ungranted sibling");
 
         let mut settled = piik_core::Effects::default();
         for output in std::iter::once(entry_out).chain(override_out).chain(std::iter::once(browse_out)) {

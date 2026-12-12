@@ -77,9 +77,9 @@ pub(crate) struct HostAcceptance {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum HostSync<'a> {
+pub(crate) enum HostSync {
     All,
-    Endpoint(Uuid, &'a [Uuid]),
+    Endpoint(Uuid),
     Retired,
 }
 
@@ -307,11 +307,7 @@ impl Channel {
                     // Linking a non-forwarding App can withdraw a relay already proposed by the writer.
                     let blocked = helper_session_id.is_some_and(|id|
                         self.identity.sessions[&id].app_forwarding_limit == Some(Some(0)));
-                    events.extend(self.sync_hosts(
-                        HostSync::Endpoint(session_id, previous.as_slice()),
-                        previous.is_some() || blocked,
-                        now,
-                    ));
+                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), previous.is_some() || blocked, now));
                     broadcast = true;
                 }
             }
@@ -330,7 +326,7 @@ impl Channel {
                     let blocked = *current != limit && limit == Some(0);
                     *current = limit;
                     owner.app_forwarding_seq = seq;
-                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id, &[]), blocked, now));
+                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), blocked, now));
                     broadcast = true;
                 }
             }
@@ -598,15 +594,20 @@ impl Channel {
     }
 
     pub(crate) fn retire_session(&mut self, session_id: Uuid) -> Vec<RetiredRoomReply> {
-        self.identity.sessions.remove(&session_id);
+        let removed = self.identity.sessions.remove(&session_id);
+        let mut unlinked = removed.as_ref().is_some_and(|s| s.helper_session_id.is_some());
         for session in self.identity.sessions.values_mut() {
-            if session.helper_session_id == Some(session_id) { session.helper_session_id = None; }
+            if session.helper_session_id == Some(session_id) {
+                session.helper_session_id = None;
+                unlinked = true;
+            }
         }
+        let unlinked_user = unlinked.then(|| removed.as_ref().unwrap().user_id);
         self.remote
             .retain(|_, room| !room.reserved_by(session_id));
         let mut replies = Vec::new();
         for remote in self.remote.values_mut() {
-            replies.extend(remote.retire_session(session_id));
+            replies.extend(remote.retire_session(session_id, unlinked_user));
         }
         replies
     }
@@ -1255,8 +1256,7 @@ impl Channel {
         for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
             endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
         }
-        let scoped_endpoints = scoped && remote.hidden_private();
-        if scoped_endpoints {
+        if scoped && remote.hidden_private() {
             let actor = action.request_context().map(|context| context.session_id);
             endpoints.retain(|&id, endpoint| actor == Some(id)
                 || remote.writer_tracks(id, endpoint.member.user_id, self.service_transit));
@@ -1273,7 +1273,6 @@ impl Channel {
             self.hosting_mode,
             self.identity.owner_id,
             endpoints,
-            scoped_endpoints,
             self.service_transit,
             self.transit_policy,
             self.transports.confirmed_pairs(&self.identity),
@@ -1431,9 +1430,9 @@ impl Channel {
             .collect()
     }
 
-    pub(crate) fn sync_hosts(&mut self, cause: HostSync<'_>, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
+    pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
         let disconnected = match cause {
-            HostSync::Endpoint(id, _) if self.identity.sessions[&id].connection.is_none() => Some(id),
+            HostSync::Endpoint(id) if self.identity.sessions[&id].connection.is_none() => Some(id),
             _ => None,
         };
         let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
@@ -1441,16 +1440,11 @@ impl Channel {
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
-                HostSync::Endpoint(id, unlinked) => {
+                HostSync::Endpoint(id) => {
                     let endpoint = &self.identity.sessions[&id];
-                    let tracks = |session| self.identity.sessions.get(&session)
-                        .is_some_and(|s| room.writer_tracks(session, s.user_id, self.service_transit));
-                    tracks(id)
-                        || endpoint.helper_session_id.is_some_and(tracks)
-                        || unlinked.iter().copied().any(tracks)
-                        || self.identity.sessions.values().any(|s|
-                            s.helper_session_id == Some(id)
-                                && room.writer_tracks(s.id, s.user_id, self.service_transit))
+                    room.writer_syncs(id, endpoint.user_id, self.service_transit)
+                        || endpoint.helper_session_id.is_some_and(|app|
+                            room.writer_tracks(app, endpoint.user_id, self.service_transit))
                 }
                 HostSync::Retired => room.binding().is_some_and(Binding::retirement_needs_sync),
             }
@@ -1930,22 +1924,24 @@ impl Channel {
         if !projection.frontiers_valid(sessions, &relay_scope, policy, service) {
             return Err("invalid_room_projection");
         }
-        // A restored writer first sees the creator. Its own grant list tells us
-        // which other online sessions to supply on the next turn. Check whether
-        // this output came from a scoped input, even if policy left InviteOnly in flight.
-        let scoped = binding.input_scoped(output.revision);
-        let refresh_members = scoped && {
+        // A restored hidden private writer first sees the creator. Its own grant list tells us
+        // which missing sessions to supply next, even if policy left InviteOnly in flight.
+        let hidden_private = room.hidden_private();
+        let refresh_members = hidden_private && {
             let grants = projection.views.get(&session).and_then(|v| v.members.as_deref());
-            !projection.summary.hidden || projection.summary.access != RoomAccess::Private
-                || grants != room.writer_grants() && grants.is_some_and(|users|
+            if !projection.summary.hidden || projection.summary.access != RoomAccess::Private {
+                self.identity.sessions.keys().any(|id| !projection.views.contains_key(id))
+            } else {
+                grants != room.writer_grants() && grants.is_some_and(|users|
                     self.identity.sessions.values().any(|s|
                         !projection.views.contains_key(&s.id) && users.contains(&s.user_id)))
+            }
         };
         let restoring_routes = !binding.routes_current();
         let room = self.remote.get_mut(id).unwrap();
         let previous_scope = room.planning_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
-        let unchanged_projection = room.apply_output(output.revision, output.projection, scoped.then_some(&self.identity));
+        let unchanged_projection = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
         // A room can project a lease after another activity exhausted this edge.
         let mut invalidated = false;
         for (first, second) in retired {

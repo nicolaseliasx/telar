@@ -741,7 +741,7 @@ impl Authority {
                 .identity
                 .disconnect(session_id, connection, now);
             self.channel.reconcile(now);
-            self.sync_hosts(&mut effects, HostSync::Endpoint(session_id, &[]), false, now);
+            self.sync_hosts(&mut effects, HostSync::Endpoint(session_id), false, now);
             self.broadcast(None, &mut effects);
         }
         effects
@@ -861,12 +861,7 @@ impl Authority {
                     },
                 };
                 effects.events.push((connection, welcome));
-                self.sync_hosts(
-                    effects,
-                    HostSync::Endpoint(session_id, &admitted.unlinked_sessions),
-                    admitted.invalidate_projection,
-                    now,
-                );
+                self.sync_hosts(effects, HostSync::Endpoint(session_id), admitted.invalidate_projection, now);
                 self.broadcast(Some(admitted.session_id), effects);
             }
             Err(code) => {
@@ -901,7 +896,7 @@ impl Authority {
         ));
     }
 
-    fn sync_hosts(&mut self, effects: &mut Effects, cause: HostSync<'_>, invalidate_projection: bool, now: u64) {
+    fn sync_hosts(&mut self, effects: &mut Effects, cause: HostSync, invalidate_projection: bool, now: u64) {
         for (session, event) in self.channel.sync_hosts(cause, invalidate_projection, now) {
             self.deliver(session, event, effects);
         }

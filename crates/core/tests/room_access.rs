@@ -2496,5 +2496,71 @@ fn policy_switch_leaving_invite_only_during_rebind_preserves_known_guests_withou
             net.state(guest).channel.rooms.iter().any(|r| r.id == rebinding && r.available && r.reads()),
             "{next_policy}: guest must be restored without waiting for an unrelated event",
         );
+
+        // Revocation control after policy switch: revoked guest must be evicted immediately without a repair Sync.
+        let guest_user = net.state(guest).sessions.iter()
+            .find(|s| s.id == net.authority.session_for_connection(guest).unwrap()).unwrap().user_id;
+        let revoke_in = net.authority.handle(
+            owner,
+            Request::parse(&json!({"type":"revoke_room_access","roomId":rebinding,"userId":guest_user,"requestId":"rev"}).to_string()).unwrap(),
+            105,
+        ).events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+        let revoke_out = net.host_turn(&rebinding, revoke_in);
+        let revoked = net.authority.handle(owner, Request {
+            request_id: None,
+            command: piik_core::wire::Command::HostOutput { room_id: rebinding.clone(), output: revoke_out },
+        }, 106);
+        assert!(
+            !revoked.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })),
+            "{next_policy}: revocation must not trigger a redundant repair Sync",
+        );
+        assert!(
+            !state(net.authority.announce(), guest).channel.rooms.iter().any(|r| r.id == rebinding),
+            "{next_policy}: revoked guest must be evicted from known_sessions immediately",
+        );
+    }
+
+    // Ordinary policy control: a hidden private room flipping hidden=false or access=public
+    // already carries all online sessions and must not trigger a redundant repair Sync.
+    for update in [json!({"hidden":false}), json!({"access":"public"}), json!({"hidden":false,"access":"public"})] {
+        let mut net = core();
+        let [owner, guest, outsider] = [(); 3].map(|_| Uuid::new_v4());
+        admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+        let (_, _, guest_state) = admit(&mut net, guest, json!({"type":"join","name":"Guest"}));
+        let guest_user = guest_state.sessions.iter()
+            .find(|s| s.id == net.authority.session_for_connection(guest).unwrap()).unwrap().user_id;
+        admit(&mut net, outsider, json!({"type":"join","name":"Outsider"}));
+        let id = room(&mut net, owner, "private", true);
+        let key = invite(&mut net, owner, &id);
+        command(&mut net, guest, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+        let mut body = update.clone();
+        body.as_object_mut().unwrap().insert("type".into(), json!("update_room"));
+        body.as_object_mut().unwrap().insert("roomId".into(), json!(id));
+        body.as_object_mut().unwrap().insert("requestId".into(), json!("upd"));
+        let upd_in = net.authority.handle(owner, Request::parse(&body.to_string()).unwrap(), 101)
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::HostInput { input, .. } => Some(input),
+                _ => None,
+            }).unwrap();
+        let upd_out = net.host_turn(&id, upd_in);
+        let applied = net.authority.handle(owner, Request {
+            request_id: None,
+            command: piik_core::wire::Command::HostOutput { room_id: id.clone(), output: upd_out },
+        }, 102);
+        assert!(
+            !applied.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })),
+            "{update}: ordinary policy update must not emit a redundant repair Sync",
+        );
+        net.deliver(applied);
+        assert!(net.state(outsider).channel.rooms.iter().any(|r| r.id == id));
+        // Revoking a known guest in an ordinary hidden room still evicts immediately.
+        let hidden = room(&mut net, owner, "private", true);
+        let hkey = invite(&mut net, owner, &hidden);
+        command(&mut net, guest, json!({"type":"enter_room","roomId":hidden,"inviteKey":hkey}));
+        command(&mut net, owner, json!({"type":"revoke_room_access","roomId":hidden,"userId":guest_user}));
+        assert!(!net.state(guest).channel.rooms.iter().any(|r| r.id == hidden));
     }
 }

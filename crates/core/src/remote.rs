@@ -21,8 +21,6 @@ pub(crate) struct Binding {
     // Conversation needs a covering read policy after registration or possible revocation.
     read_floor: u64,
     applied_revision: u64,
-    // Revisions whose HostInput filtered endpoints to scoped presence.
-    scoped_inputs: BTreeSet<u64>,
     replies: BTreeMap<u64, ReplyOwner>,
     failed_pairs: BTreeMap<(Uuid, Uuid), u64>,
 }
@@ -120,11 +118,6 @@ impl Binding {
     pub(crate) fn request_pending(&self) -> bool {
         self.replies.values().any(|owner|
             matches!(owner, ReplyOwner::Request { completion: None, .. }))
-    }
-
-    /// The input at this revision filtered endpoints to the room's scoped presence.
-    pub(crate) fn input_scoped(&self, revision: u64) -> bool {
-        self.scoped_inputs.contains(&revision)
     }
 
     /// The input at this revision asked for a read policy that no output has covered yet.
@@ -247,7 +240,6 @@ impl Binding {
             retired_through: 0,
             read_floor: applied_revision,
             applied_revision,
-            scoped_inputs: Default::default(),
             replies: Default::default(),
             failed_pairs: Default::default(),
         }
@@ -723,7 +715,6 @@ impl RemoteRoom {
                 retired_through: 0,
                 read_floor: 0,
                 applied_revision: 0,
-                scoped_inputs: BTreeSet::new(),
                 replies: BTreeMap::new(),
                 failed_pairs: BTreeMap::new(),
             });
@@ -735,24 +726,29 @@ impl RemoteRoom {
     }
 
     /// A retired session is no longer known here, and the room pauses if it was the host.
-    pub(crate) fn retire_session(&mut self, session: Uuid) -> Vec<RetiredRoomReply> {
+    pub(crate) fn retire_session(&mut self, session: Uuid, unlinked_user: Option<Uuid>) -> Vec<RetiredRoomReply> {
         self.known_sessions.remove(&session);
         if self.hosted_by(session) {
             return self.pause();
         }
         if let Some(binding) = &mut self.binding {
-            // Only a room that projected this session must wait for the next Sync.
-            // Otherwise repeated departures can indefinitely postpone unrelated replies.
-            binding.retired_through = binding.revision;
-            if self.projection.as_ref().is_some_and(|p|
-                p.views.contains_key(&session) || p.relay_session_ids.contains(&session)) {
-                binding.invalidate_scope_at(binding.revision + 1);
-            }
             // A pending deletion still authorizes the directory change after the writer commits.
             binding.replies.retain(|_, owner| !matches!(owner,
                 ReplyOwner::Request { context, delete, completion, .. }
                     if context.session_id == session && (!*delete || completion.is_some())
             ));
+        }
+        let invalidate = self.projection.as_ref().is_some_and(|p|
+            p.views.contains_key(&session) || p.relay_session_ids.contains(&session))
+            || unlinked_user.is_some_and(|user| self.writer_syncs(session, user, None));
+        if let Some(binding) = &mut self.binding {
+            // Only a room that projected this session, or tracks a surviving linked partner,
+            // must wait for the next Sync. Otherwise repeated departures can indefinitely
+            // postpone unrelated replies.
+            binding.retired_through = binding.revision;
+            if invalidate {
+                binding.invalidate_scope_at(binding.revision + 1);
+            }
         }
         Vec::new()
     }
@@ -781,7 +777,6 @@ impl RemoteRoom {
         let read_policy_current = binding.read_policy_current();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
-        binding.scoped_inputs.retain(|&rev| rev > revision);
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
             next.advance_history(previous.last_message_seq);
@@ -884,12 +879,20 @@ impl RemoteRoom {
             }))
     }
 
+    // Scoped Sync routing also follows pending requests from the same member
+    // (e.g. a linked Browser/App) without widening the writer's endpoint view.
+    pub(crate) fn writer_syncs(&self, session: Uuid, user: Uuid, service: Option<ServiceEndpoint>) -> bool {
+        self.writer_tracks(session, user, service)
+            || self.binding.as_ref().is_some_and(|binding| binding.replies.values().any(|owner| {
+                matches!(owner, ReplyOwner::Request { member, .. } if member.user_id == user)
+            }))
+    }
+
     pub fn input(
         &mut self,
         hosting_mode: crate::wire::HostingMode,
         channel_owner_id: Uuid,
         endpoints: BTreeMap<Uuid, Endpoint>,
-        scoped_endpoints: bool,
         service_endpoint: Option<ServiceEndpoint>,
         transit_policy: TransitPolicy,
         pairs: impl Iterator<Item = (Uuid, Uuid)>,
@@ -940,9 +943,6 @@ impl RemoteRoom {
             None
         };
         binding.revision += 1;
-        if scoped_endpoints {
-            binding.scoped_inputs.insert(binding.revision);
-        }
         match &action {
             HostAction::Revoke { context, .. }
             | HostAction::Command {

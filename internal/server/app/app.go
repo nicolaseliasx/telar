@@ -154,6 +154,7 @@ func New(options Options) (*Server, error) {
 	}
 	server.signalOptions = signal.Options{
 		Store:                     store,
+		TelarRoomID:               configuration.TelarRoomID,
 		EndpointMediaCopyCapacity: configuration.EndpointMediaCopyCapacity,
 		SfuOnly:                   configuration.SFU != nil && configuration.SFU.Only,
 		Ice:                       config.IceConfig(configuration),
@@ -379,6 +380,12 @@ func (s *Server) reconcile() error {
 	}
 	if s.serveErr != nil {
 		return s.serveErr
+	}
+	if s.config.TelarRoomID != "" {
+		if err := s.store.EnsureTelarRoom(s.config.TelarRoomID); err != nil {
+			return err
+		}
+		s.signalOptions.RoomEmptyTimeoutMs = 0
 	}
 	signaling, err := signal.New(s.signalOptions)
 	if err != nil {

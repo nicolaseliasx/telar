@@ -124,6 +124,7 @@ func (s *Server) handleDisconnect(sess *session) {
 	if !s.sessions.Has(sess) {
 		return
 	}
+	s.cancelHostHandoffOnDisconnect(sess)
 	sess.clearAuthenticationTimer()
 	delete(s.senderQualityRateBySession, sess.sessionID)
 	s.sessions.Delete(sess)
@@ -153,7 +154,11 @@ func (s *Server) handleDisconnect(sess *session) {
 	s.disconnectRoomVoice(disconnected.RoomID, disconnected.PeerID, sess.sessionID)
 	s.refreshRemoteInputMembers(disconnected.RoomID)
 	if disconnected.Role == protocol.RoleHost {
-		s.broadcastHostStatus(disconnected.RoomID, false, false)
+		if s.telarRoomID != "" {
+			s.stopSharing(disconnected.RoomID)
+		} else {
+			s.broadcastHostStatus(disconnected.RoomID, false, false)
+		}
 		s.sendViewerPresence(disconnected.RoomID)
 		return
 	}

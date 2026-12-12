@@ -1,3 +1,4 @@
+import { roomLinkForSharing } from "../src/client/components/living/RoomInviteControls";
 import { HostAudio } from "../src/client/media/host-audio";
 import { readFileSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
@@ -94,7 +95,7 @@ function fixture(launchedByClient = true, nativeConnected = true) {
   let context: ReturnType<typeof createContext>;
   const state = {
     debugError, debugEvent, debugOperation, NativeCompatibilityError, NativeRequestError, NativeMediaBridgeError, isCapturePermissionFailure, hostFailureCode, hostActionErrorKey, hostServerErrorKey, DOMException, AbortController,
-    launchedByClient, isClientActivated: vi.fn(() => launchedByClient), hostRoomSessionAvailable: false,
+    hasCustomDisplayName: true, singleRoom: undefined, launchedByClient, isClientActivated: vi.fn(() => launchedByClient), hostRoomSessionAvailable: false,
     NativeClient: { connect: vi.fn(async (_options?: { signal: AbortSignal }): Promise<typeof client | null> => null) },
     setJoiningRoom: vi.fn(), startSharing: vi.fn(), openCaptureSourcePicker: vi.fn(),
     videoCodecRef: ref({ primary: "h264" }),
@@ -1146,13 +1147,13 @@ describe("Host room ownership", () => {
 });
 
 describe("Host room-link copy feedback", () => {
-  function copyFixture(includeInviteCredential = true) {
+  function copyFixture(codeEntryPolicy: "open" | "private" = "private") {
 
     const current = fixture();
     let copiedUrl: string | null = null;
     let notice: unknown = null;
     current.setCopiedRoomLink.mockImplementation((next: string | null) => { copiedUrl = next; });
-    const room = { roomId: "1234", hostToken: "host-token", inviteUrl: "https://example.test/r/1234#v=example",
+    const room = { roomId: "1234", hostToken: "host-token", codeEntryPolicy, inviteUrl: "https://example.test/r/1234#v=example",
       canonicalUrl: "https://example.test/r/1234" };
     Object.assign(current.roomRef, { current: room });
     current.setNoticeValue.mockImplementation((next: unknown) => {
@@ -1164,25 +1165,24 @@ describe("Host room-link copy feedback", () => {
       navigator: { clipboard: { writeText } },
       copiedResetTimerRef: ref<number | null>(null),
       copyRoomLinkRequestRef: ref<object | null>(null),
-      includeInviteCredential, roomLinkBlocked: false, roomMutating: false,
+      roomLinkForSharing, roomMutating: false,
       window: { setTimeout: vi.fn(() => 1), clearTimeout: vi.fn() },
     });
-    return { ...current, writeText, copied: () => copiedUrl !== null && copiedUrl === (current.context.includeInviteCredential
-      ? current.context.roomRef.current?.inviteUrl : current.context.roomRef.current?.canonicalUrl),
+    return { ...current, writeText, copied: () => copiedUrl !== null && copiedUrl === roomLinkForSharing(current.context.roomRef.current),
       replaceInvite: (inviteUrl: string | null) => { current.context.roomRef.current = { ...room, inviteUrl }; }, notice: () => notice,
       copy: current.context.copyRoomLink as () => Promise<void> };
   }
 
-  it("copies the canonical room URL when password-free invitation is off", async () => {
-    const current = copyFixture(false);
+  it("copies the canonical URL for an open room", async () => {
+    const current = copyFixture("open");
     await current.copy();
     expect(current.writeText).toHaveBeenCalledWith("https://example.test/r/1234");
     expect(current.copied()).toBe(true);
   });
 
-  it("does not copy a plain link that cannot admit a Viewer", async () => {
-    const current = copyFixture(false);
-    current.context.roomLinkBlocked = true;
+  it("does not copy a plain address for a private room without an invitation", async () => {
+    const current = copyFixture();
+    current.replaceInvite(null);
     await current.copy();
     expect(current.writeText).not.toHaveBeenCalled();
     expect(current.copied()).toBe(false);

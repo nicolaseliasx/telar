@@ -77,6 +77,7 @@ type Room struct {
 	viewerAuthorizationGeneration string
 	codeEntryPolicy               protocol.CodeEntryPolicy
 	host                          *participant
+	hostHandoffUntilMs            int64
 	// Process-local: restored rooms receive a fresh reconnect window. Only the
 	// last authenticated departure updates this; failed admission cannot renew it.
 	emptySinceMs int64
@@ -319,6 +320,12 @@ func (s *Store) CreateRoom(
 	derived error,
 	preferredRoomID string,
 ) (CreatedRoom, error) {
+	return s.createRoom(policy, material, derived, preferredRoomID, "")
+}
+
+func (s *Store) createRoom(
+	policy protocol.CodeEntryPolicy, material []byte, derived error, preferredRoomID, viewerGrant string,
+) (CreatedRoom, error) {
 	// Derivation failures precede admission checks; gate outcomes are resolved below.
 	if derived != nil && !isGateOutcome(derived) {
 		return CreatedRoom{}, derived
@@ -341,6 +348,10 @@ func (s *Store) CreateRoom(
 	}
 	room, created, err := s.newRoom(roomID, policy, material)
 	if err == nil {
+		if viewerGrant != "" {
+			room.viewerGrantDigest = digest(viewerGrant)
+			created.ViewerGrant = viewerGrant
+		}
 		err = s.writeDatabase(func() error { return s.database.InsertRoom(storedRoomAuthority(room)) })
 	}
 	if err != nil {
@@ -835,6 +846,7 @@ func (s *Store) connectHost(
 	replacedSessionID := joining.sessionID
 	joining.sessionID = input.SessionID
 	room.host = joining
+	room.hostHandoffUntilMs = 0
 
 	return connectedParticipant(
 		room, joining.peerID, protocol.RoleHost, replacedSessionID, input.SessionID), nil

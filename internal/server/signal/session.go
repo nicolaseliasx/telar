@@ -54,6 +54,8 @@ type session struct {
 	lastSignalingChallengeAtMs int64
 	authenticated              *authenticatedSession
 	roomInteractions           bool
+	hostHandoffEnabled         bool
+	hostHandoff                *hostHandoff
 	roomVoice                  bool
 	roomVoiceListeningPresence bool
 	roomVoiceBitrate           bool

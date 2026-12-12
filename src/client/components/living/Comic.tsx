@@ -67,14 +67,14 @@ export const YOU = "var(--you)";
 export const LIVE = "var(--live)";
 export const WARN = "var(--warn)";
 export const DANGER = "var(--danger)";
-export const INK_STAGE = "#dfe8f2";
+export const INK_STAGE = "var(--comic-stage-ink, #dfe8f2)";
 export const MINT = "#9de8bf";
-export const SKY = "#7ea4f5";
-export const LINE = "#8ea3b8";
-export const FAINT = "#7789a8";
-export const TV_BODY = "#22303e";
-export const TV_EDGE = "#57697f";
-export const TV_SCREEN = "#16233c";
+export const SKY = "var(--comic-stage-accent, #7ea4f5)";
+export const LINE = "var(--comic-stage-line, #8ea3b8)";
+export const FAINT = "var(--comic-stage-muted, #7789a8)";
+export const TV_BODY = "var(--comic-tv-body, #22303e)";
+export const TV_EDGE = "var(--comic-tv-edge, #57697f)";
+export const TV_SCREEN = "var(--comic-tv-screen, #16233c)";
 export const STAR_GOLD = "#efb23f";
 
 export const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -92,7 +92,7 @@ export function Frame({
   result?: boolean;
 }) {
   const paper = theme === "paper";
-  const border = paper ? "var(--ink)" : "#48597a";
+  const border = paper ? "var(--ink)" : "var(--comic-stage-edge, #48597a)";
   return (
     <rect
       x={x}
@@ -100,7 +100,7 @@ export function Frame({
       width={w}
       height={88}
       rx={w > 100 ? 14 : 12}
-      fill={paper ? "var(--paper)" : "#0d1526"}
+      fill={paper ? "var(--paper)" : "var(--comic-stage-surface, #0d1526)"}
       stroke={result ? `var(--comic-tone, ${border})` : border}
       strokeWidth={2.5}
     />
@@ -112,7 +112,7 @@ export function Floor({ x1, x2, y = 76 }: { x1: number; x2: number; y?: number }
   return (
     <path
       d={`M${x1} ${y} H${x2}`}
-      stroke="#48597a"
+      stroke="var(--comic-stage-edge, #48597a)"
       strokeWidth={2.5}
       strokeLinecap="round"
     />
@@ -264,7 +264,7 @@ export function ServerBox({
         width={w}
         height={h}
         rx={2.5}
-        fill="#0d1526"
+        fill="var(--comic-stage-surface, #0d1526)"
         stroke={lit ? LIVE : LINE}
         strokeWidth={2}
       />
@@ -1549,7 +1549,7 @@ export const Comic = memo(function Comic({
   const resolvedMotion = motion ?? presentation.motion;
   const style = {
     ...comicStyle(resolvedTone),
-    "--comic-neutral": resolvedTheme === "paper" ? "var(--ink)" : "#48597a",
+    "--comic-neutral": resolvedTheme === "paper" ? "var(--ink)" : "var(--comic-stage-edge, #48597a)",
     width: size != null ? `${size}px` : "min(320px, 86%)",
     height: "auto",
     display: "block",
@@ -1559,6 +1559,7 @@ export const Comic = memo(function Comic({
       key={kind}
       viewBox="0 0 320 96"
       style={style}
+      data-comic-theme={resolvedTheme}
       data-comic-tone={resolvedTone}
       data-comic-motion={resolvedMotion}
       aria-hidden="true"

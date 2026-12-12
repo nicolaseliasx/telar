@@ -85,6 +85,8 @@ type Config struct {
 	AllowedOrigins            map[string]struct{}
 	SiteAccessPassword        string
 	RoomDatabasePath          string
+	TelarRoomID               string
+	TelarBotAPIToken          string
 	RoomEmptyTimeoutSeconds   int
 	MaxViewersPerRoom         int
 	EndpointMediaCopyCapacity int
@@ -208,6 +210,14 @@ func Load(env map[string]string) (Config, error) {
 		return Config{}, err
 	}
 
+	telarRoomID := env["TELAR_ROOM_ID"]
+	if telarRoomID != "" && !protocol.ValidRoomCode(telarRoomID) {
+		return Config{}, errors.New("TELAR_ROOM_ID must be a four-digit room code")
+	}
+	telarBotAPIToken := env["TELAR_BOT_API_TOKEN"]
+	if telarBotAPIToken != "" && !protocol.ValidToken(telarBotAPIToken) {
+		return Config{}, errors.New("TELAR_BOT_API_TOKEN must be an opaque token of at least 32 characters")
+	}
 	return Config{
 		Env:                       environment,
 		Port:                      int(port),
@@ -217,6 +227,8 @@ func Load(env map[string]string) (Config, error) {
 		AllowedOrigins:            allowedOrigins,
 		SiteAccessPassword:        siteAccessPassword,
 		RoomDatabasePath:          roomDatabasePath,
+		TelarRoomID:               telarRoomID,
+		TelarBotAPIToken:          telarBotAPIToken,
 		RoomEmptyTimeoutSeconds:   roomEmptyTimeout,
 		MaxViewersPerRoom:         int(maxViewersPerRoom),
 		EndpointMediaCopyCapacity: int(endpointMediaCopyCapacity),

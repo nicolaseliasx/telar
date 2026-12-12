@@ -15,10 +15,13 @@ import {
   getSiteAccess,
   type SiteAccessStatus,
 } from "./lib/api";
-import type { RuntimeCapabilities } from "../shared/protocol";
+import { DisplayNamePrompt } from "./components/living/DisplayNamePrompt";
+import { readStoredDisplayName } from "./lib/display-name";
+import { viewerGrantSchema, type RuntimeCapabilities } from "../shared/protocol";
 import {
   parseAppRoute,
   readViewerRoute,
+  remembersHostRoom,
   watchViewerInvites,
   takeClientLaunchBootstrap,
   watchClientActivation,
@@ -87,6 +90,7 @@ const AppLauncherPage = lazy(async () => ({
   )).AppLauncherPage,
 }));
 const SITE_ACCESS_RENEWAL_INTERVAL_MS = 60 * 60 * 1_000;
+const TelarRoomPage = lazy(() => import("./pages/TelarRoomPage"));
 
 type AccessState =
   | { kind: "checking" }
@@ -158,8 +162,37 @@ class RouteBoundary extends Component<
 
 function AppRoute() {
   const [viewerRoute, setViewerRoute] = useState(initialViewerRoute);
+  const [telarRoom, setTelarRoom] = useState<{ roomId: string; viewerGrant?: string; endpoint: string } | null | undefined>(undefined);
+  const [telarLookupFailed, setTelarLookupFailed] = useState(false);
   useEffect(() => {
     if (appRoute.kind === "viewer") return watchViewerInvites(setViewerRoute);
+  }, []);
+  useEffect(() => {
+    if (appRoute.kind === "client" || window.location.pathname.startsWith("/__")) return;
+    const controller = new AbortController();
+    const pathname = window.location.pathname;
+    const shortRoom = pathname.startsWith("/s/");
+    const linkRoom = shortRoom || pathname.startsWith("/sala/");
+    const endpoint = shortRoom ? `/api/telar${pathname}`
+      : linkRoom ? `/api/telar/${pathname.slice("/sala/".length)}` : "/api/telar";
+    void fetch(endpoint, { signal: controller.signal }).then(async (response) => {
+      if (response.status === 404 && !linkRoom) return null;
+      if (!response.ok) throw new Error("Could not open Telar room");
+      const { roomId, viewerGrant } = await response.json();
+      if (typeof roomId !== "string" || !/^[1-9][0-9]{3}$/.test(roomId)) {
+        throw new Error("Invalid Telar room");
+      }
+      return { roomId, viewerGrant: linkRoom ? viewerGrantSchema.parse(viewerGrant) : undefined, endpoint };
+    }).then((room) => {
+      if (controller.signal.aborted) return;
+      if (room && !linkRoom && (window.location.pathname !== "/" || window.location.hash)) {
+        window.history.replaceState(null, "", "/");
+      }
+      setTelarRoom(room);
+    }).catch(() => {
+      if (!controller.signal.aborted) setTelarLookupFailed(true);
+    });
+    return () => controller.abort();
   }, []);
   if (PlaybackPreviewPage && window.location.pathname === "/__playback-preview") {
     return <PlaybackPreviewPage />;
@@ -175,6 +208,11 @@ function AppRoute() {
   }
   if (appRoute.kind === "client") {
     return <AppLauncherPage />;
+  }
+  if (!window.location.pathname.startsWith("/__")) {
+    if (telarLookupFailed) return <StaticRoute comic="warning" titleKey="gate.unavailableRoute" action="reload" />;
+    if (telarRoom === undefined) return <RouteLoader />;
+    if (telarRoom) return <TelarRoomPage {...telarRoom} />;
   }
   if (appRoute.kind === "viewer" && viewerRoute) {
     return viewerRoute.viewerGrant ? (
@@ -218,8 +256,17 @@ function RouteLoader() {
 
 function ViewerEntry({ route }: { route: ViewerRoute }) {
   const launchedByClient = useSyncExternalStore(watchClientActivation, isClientActivated);
+  const [name, setName] = useState(readStoredDisplayName);
+  const opensAsHost = remembersHostRoom(route.roomId);
+  useEffect(() => {
+    if (opensAsHost) window.location.replace("/");
+  }, [opensAsHost]);
+  if (opensAsHost) return <LoadingStatus label="common.loading" />;
+  if (!name && !launchedByClient) {
+    return <DisplayNamePrompt onSave={setName} onCancel={() => window.location.assign("/join")} />;
+  }
   return (
-    <ViewerPage {...route}
+    <ViewerPage {...route} initialDisplayName={name ?? undefined}
       launchedByClient={launchedByClient} />
   );
 }

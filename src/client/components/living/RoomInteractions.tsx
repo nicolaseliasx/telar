@@ -17,10 +17,12 @@ import { RoomChatToggle } from "./RoomChatOverlay";
 import { RoomChatSettings } from "./RoomChatSettings";
 import { Tooltip } from "./Tooltip";
 import { navigateTabs } from "../../ui/tab-navigation";
+import { INTERACTION_PAGES, interactionPage, interactionToggle, type InteractionPage } from "./interaction-pages";
 import "./room-interactions.css";
 
 type Props = CouchProps & {
   session: RoomInteractionSession | null;
+  participantActions?: (person: InteractionParticipant) => ReactNode;
   /** The room voice owner supplies controls; moving the panel never moves capture ownership. */
   voice?: {
     content: (onSelect: (peerId: string, trigger: HTMLButtonElement) => void) => ReactNode;
@@ -40,7 +42,7 @@ function ConnectedRoomInteractions(props: ConnectedProps) {
   return state.peerId ? <InteractionPanel {...props} state={state} /> : <Couch {...props} />;
 }
 
-function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & {
+function InteractionPanel({ session, state, voice, participantActions, ...couch }: ConnectedProps & {
   state: ReturnType<RoomInteractionSession["getSnapshot"]>;
 }) {
   const { t, vis } = useCopy();
@@ -48,7 +50,9 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
   const [chatDocument, setChatDocument] = useState<Document | null>(null);
   const detached = Boolean(chatDocument && chatDocument !== document);
   const [settingsOpen, setSettingsOpen] = useState<"chat" | "voice" | null>(null);
-  const [page, setPage] = useState<"chat" | "voice">("chat");
+  const [pageChoice, setPageChoice] = useState<InteractionPage | null>(null);
+  const page = interactionPage(pageChoice, Boolean(voice));
+  const toggle = interactionToggle(Boolean(voice));
   const [target, setTarget] = useState<string | null>(null);
   const [panelTarget, setPanelTarget] = useState<{ peerId: string; trigger: HTMLElement } | null>(null);
   const [draft, setDraft] = useState("");
@@ -157,15 +161,15 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
         })}
       </p>)}
     </div>
-    <FloatingPanel id={id} trigger={`${id}-toggle`} icon={settingsOpen ? "sliders" : "chat"} className="lr-interaction-panel" detachable
+    <FloatingPanel id={id} trigger={`${id}-toggle`} icon={settingsOpen ? "sliders" : "chat"} className="lr-interaction-panel" detachable startAtLeft
       title={t(settingsOpen === "voice" ? "voice.settings" : settingsOpen ? "interaction.settings" : "interaction.title")}
       onOpenChange={(open, owner) => { setChatOpen(open); setChatDocument(owner); setPanelTarget(null); }}>
       {!settingsOpen && <div className="lr-interaction-navigation">
       {voice && <div className="lr-toggle lr-interaction-tabs" role="tablist" aria-label={t("interaction.title")}
-        style={{ "--lr-segments": 2, "--lr-selected-index": showVoice ? 1 : 0 } as CSSProperties} onKeyDown={navigateTabs}>
-        {(["chat", "voice"] as const).map(value => <button key={value} type="button" role="tab" id={`${id}-${value}-tab`}
+        style={{ "--lr-segments": 2, "--lr-selected-index": INTERACTION_PAGES.indexOf(page) } as CSSProperties} onKeyDown={navigateTabs}>
+        {INTERACTION_PAGES.map(value => <button key={value} type="button" role="tab" id={`${id}-${value}-tab`}
           aria-selected={page === value} aria-controls={`${id}-${value}-page`} tabIndex={page === value ? 0 : -1}
-          className={page === value ? "is-selected" : undefined} onClick={() => { setPanelTarget(null); setPage(value); }}>
+          className={page === value ? "is-selected" : undefined} onClick={() => { setPanelTarget(null); setPageChoice(value); }}>
           <Glyph name={value === "chat" ? "chat" : "microphone"} size={16} />
           <span className={vis ? "visually-hidden" : undefined}>{t(`interaction.${value}`)}</span>
         </button>)}
@@ -267,8 +271,8 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
     <div className="lr-interaction-couch" ref={area}>
       <Couch {...couch} participantAction={{ open: openReactions, target, controls: menuId }}
         footerAction={<span className="lr-interaction-chat-toggle">
-          <Btn id={`${id}-toggle`} icon="chat" title={detached ? "interaction.focus" : chatOpen ? "interaction.close" : "interaction.open"}
-            cap="interaction.open" expanded={chatOpen} controls={detached ? undefined : id}
+          <Btn id={`${id}-toggle`} icon={toggle.icon} title={detached ? "interaction.focus" : chatOpen ? "interaction.close" : "interaction.open"}
+            cap={toggle.cap} expanded={chatOpen} controls={detached ? undefined : id}
             hint={detached ? "hint-window-detach" : chatOpen ? "hint-close" : "hint-chat-open"}
             tone={chatOpen ? "on" : undefined} popoverTarget={detached ? undefined : id}
             onClick={detached ? () => chatDocument?.defaultView?.focus() : undefined} />
@@ -285,6 +289,7 @@ function InteractionPanel({ session, state, voice, ...couch }: ConnectedProps & 
         <Glyph name={state.error ? "alert" : "network"} size={14} />
         <span className={vis ? "visually-hidden" : undefined}>{t(state.error ? `interaction.error.${state.error}` : "interaction.reconnecting")}</span>
       </div> : null}
+      {person && participantActions?.(person)}
       {inspect && <Tooltip className="lr-person-menu-details-hint" kind="hint-details" text={vis ? undefined : t("host.details")}>
       <button type="button" className="lr-person-menu-details" onClick={() => { document.getElementById(menuId)?.hidePopover(); inspect(); }}>
         <Glyph name="gauge" size={16} />{!vis && t("host.details")}

@@ -35,7 +35,7 @@ export function LedStrip({
       aria-label={label}
     >
       <span className="lr-connection-dots" aria-hidden="true"><i /><i /><i /></span>
-      {vis ? null : <span className="lr-leds-label">{label}</span>}
+      <span className="lr-leds-label">{label}</span>
     </button>
   );
   return (
@@ -217,6 +217,10 @@ export function AppHeader({
   atHome?: boolean;
 }) {
   const { t } = useCopy();
+  if (led && homeHref === "/") {
+    return <header className="lr-top lr-room-header">{led}</header>;
+  }
+
   return (
     <header className="lr-top">
       {homeHref !== "/client" && <a

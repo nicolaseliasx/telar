@@ -6,6 +6,41 @@ the storage decision; implementation detail belongs in code and tests.
 
 ## Room Authority
 
+### Telar single-room deployment
+
+When `TELAR_ROOM_ID` is configured, the site opens that default room directly.
+Links at `/sala/<key>` open independent rooms. The same link resolves to the
+same room across restarts, and knowing the room's internal numeric code gives
+no access without its viewer grant. Visitors also follow the site's access
+policy. Standard room creation, ownership transfer and management controls are
+unavailable in this deployment mode.
+
+Discord publishes `/s/<code>` links using five random alphanumeric characters.
+The bot allocates them with a service credential and retires them once the voice
+channel and the Telar room both empty. Existing `/sala/d-...` links use the
+same retirement rules. Only custom links under `/sala/` create rooms on first
+visit.
+
+The bot shows the link as the voice channel status and, with
+`TELAR_DISCORD_CHAT_LINK=true`, posts `tela ai: <link>` in the channel chat; the
+message is deleted when the call ends. The bot watches the channels listed in
+`TELAR_DISCORD_CHANNEL_IDS` and every voice channel of the guilds listed in
+`TELAR_DISCORD_OPEN_GUILD_IDS`.
+
+When the Host starts sharing, room voice opens once with the Host inside and the
+microphone off; everyone, Host included, joins the call with Join voice. The
+Interactions panel opens on Voice, at the left. The room sidebar leads with the
+couch. The Host switches what is shared from the playback bar without stopping,
+and renames by clicking the name. The room link shows as an LCD chip with copy.
+
+After selecting a capture source, a participant reserves the publication slot.
+The server gives the winner a short-lived, single-use token for the publisher
+connection. Each room's slot is exclusive and becomes available when that connection
+stops sharing or disconnects. Tokens are kept in memory and cannot resume an
+ended broadcast. Stopping returns the publisher to the same room as a viewer.
+
+### Standard deployments
+
 - A room has one Host and at most 20 authenticated Viewers.
 - Room codes are random free four-digit values from `1000..9999`. A code locates
   a room within its site authority; it is not globally unique, a secret or a
@@ -32,6 +67,29 @@ the storage decision; implementation detail belongs in code and tests.
   authority and allocates another code when that code is unavailable. The store
   remains bounded by 9,000 codes; full allocation rejects new rooms when no
   empty room may be reclaimed under the deployment's retention policy.
+
+### Host handoff
+
+A connected Host may offer the role to one connected Viewer from that Viewer’s avatar menu.
+The Viewer has 45 seconds to accept. Declining, expiry, or either party leaving
+before acceptance leaves the current Host and share in place. A private room
+needs a valid invitation so the previous Host can rejoin as a Viewer.
+
+Acceptance updates the durable Host credential for the same room before
+stopping the old share. It preserves room access settings and existing
+invitations, and does not disconnect other Viewers. The next Host chooses
+a capture source from their own browser.
+
+When a room has no active share, any connected Viewer who can host
+on the site may use Become host from the room panel. The server checks
+that the room is idle both when issuing the request and when committing the
+transfer. A paused share is active. An earlier Host returning to a private
+room uses the same admission rules as other Viewers.
+
+When a Viewer who can host on the site is the only connected participant,
+the browser claims the Host role automatically. The server requires the
+room to remain vacant and the Viewer to remain alone when issuing and
+accepting the offer. The room code and existing invitations stay valid.
 
 ### Optional empty-room retention
 

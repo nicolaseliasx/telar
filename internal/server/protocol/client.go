@@ -256,6 +256,14 @@ func DecodeClientMessage(data []byte) (ClientMessage, error) {
 		return decodeSubscribeRemoteInput(data)
 	case "subscribe-room-interactions":
 		return decodeEmptyClientMessage(data, SubscribeRoomInteractionsMessage{Type: messageType})
+	case "subscribe-host-handoff":
+		return decodeEmptyClientMessage(data, SubscribeHostHandoffMessage{Type: messageType})
+	case "offer-host-handoff":
+		return decodeOfferHostHandoff(data)
+	case "request-idle-host":
+		return decodeRequestIdleHost(data)
+	case "decline-host-handoff":
+		return decodeDeclineHostHandoff(data)
 	case "send-room-interaction":
 		return decodeSendRoomInteraction(data)
 	case "authenticate":

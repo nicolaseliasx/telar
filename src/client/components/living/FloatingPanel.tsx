@@ -12,10 +12,12 @@ type PanelGesture = "move" | "nw" | "se";
 type PanelChange = { x: number; y: number } | { rect: DOMRect; corner: "nw" | "se"; dx: number; dy: number };
 
 /** Native visibility owns the shell; content owns its session, draft and reading position. */
-export function FloatingPanel({ id, trigger, title, icon, compact = false, anchorOnOpen = false, detachable = false, className = "", children, onOpenChange }: {
+export function FloatingPanel({ id, trigger, title, icon, compact = false, anchorOnOpen = false, detachable = false, startAtLeft = false, className = "", children, onOpenChange }: {
   id: string; trigger: string | RefObject<HTMLElement | null>; title: string; icon: GlyphName; compact?: boolean; className?: string;
   anchorOnOpen?: boolean;
   detachable?: boolean;
+  /** First placement hugs the left edge; later drags keep the chosen spot. */
+  startAtLeft?: boolean;
   children: ReactNode; onOpenChange?: (open: boolean, ownerDocument: Document) => void;
 }) {
   const { t, vis } = useCopy();
@@ -24,7 +26,7 @@ export function FloatingPanel({ id, trigger, title, icon, compact = false, ancho
   const { container, slot, surfaceDocument, detached } = panelWindow;
   const panelRef = useRef<HTMLElement>(null);
   const defaultSize = compact ? COMPACT_SIZE : PANEL_SIZE;
-  const position = useRef({ x: 1, y: 1 });
+  const position = useRef({ x: startAtLeft ? 0 : 1, y: 1 });
   const preferredSize = useRef(defaultSize);
   const placePanel = useRef<((change?: PanelChange) => void) | null>(null);
   const gesture = useRef<{ pointerId: number; x: number; y: number; rect: DOMRect; kind: PanelGesture } | null>(null);

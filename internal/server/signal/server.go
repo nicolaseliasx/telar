@@ -68,6 +68,7 @@ type SfuFallback struct {
 // Options supplies room authority, runtime capabilities and signaling limits.
 type Options struct {
 	Store                     *room.Store
+	TelarRoomID               string
 	EndpointMediaCopyCapacity int
 	// SfuFallback is nil when embedded SFU media is disabled.
 	SfuFallback *SfuFallback
@@ -151,6 +152,8 @@ type Server struct {
 	mu sync.Mutex
 
 	store                     *room.Store
+	telarRoomID               string
+	telarPublishers           map[string]telarPublisherReservation
 	endpointMediaCopyCapacity int
 	sfuFallback               *SfuFallback
 	ice                       protocol.IceConfig
@@ -210,6 +213,8 @@ func New(options Options) (*Server, error) {
 		store:                         options.Store,
 		endpointMediaCopyCapacity:     options.EndpointMediaCopyCapacity,
 		sfuFallback:                   options.SfuFallback,
+		telarRoomID:                   options.TelarRoomID,
+		telarPublishers:               make(map[string]telarPublisherReservation),
 		ice:                           options.Ice,
 		natPredictionEnabled:          options.NATPredictionEnabled,
 		allowedOrigins:                options.AllowedOrigins,
@@ -796,6 +801,16 @@ func (s *Server) authenticate(sess *session, request authRequest) {
 		s.finishAuthenticating(sess)
 		return
 	}
+	if s.telarRoomID != "" {
+		participant, err := s.connectTelarParticipant(sess, request)
+		if err != nil {
+			s.authenticationFailed(sess, request, err)
+		} else {
+			s.completeAuthentication(sess, request, participant)
+		}
+		s.finishAuthenticating(sess)
+		return
+	}
 	if request.role == protocol.RoleViewer && !sess.siteAccessAuthenticated {
 		mayEnter := false
 		if request.viewerGrant != "" {
@@ -1237,6 +1252,14 @@ func routeParticipant(sess *session, authenticated *authenticatedSession) authen
 }
 
 func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authenticatedSession, message protocol.ClientMessage) {
+	if s.telarRoomID != "" {
+		switch message.(type) {
+		case protocol.OfferHostHandoffMessage, protocol.RequestIdleHostMessage,
+			protocol.DeclineHostHandoffMessage, protocol.AbandonRoomMessage:
+			s.sendError(sess, "FORBIDDEN", "The Telar room is shared")
+			return
+		}
+	}
 	switch m := message.(type) {
 	case protocol.SetRelayVolunteerMessage:
 		s.setRelayVolunteer(sess, authenticated, m)
@@ -1255,6 +1278,14 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 		// Explicit opt-in protects older v23 readers from unknown events.
 		sess.roomInteractions = true
 		s.send(sess, protocol.RoomInteractionsReadyMessage{Type: "room-interactions-ready", ServerTime: protocol.Int(s.now())})
+	case protocol.SubscribeHostHandoffMessage:
+		sess.hostHandoffEnabled = true
+	case protocol.OfferHostHandoffMessage:
+		s.offerHostHandoff(sess, authenticated, m)
+	case protocol.RequestIdleHostMessage:
+		s.requestIdleHost(sess, authenticated, m)
+	case protocol.DeclineHostHandoffMessage:
+		s.declineHostHandoff(sess, authenticated, m.Token)
 	case protocol.SendRoomInteractionMessage:
 		s.handleRoomInteraction(sess, authenticated, m)
 	case protocol.SignalingChallengeMessage:
@@ -1421,6 +1452,9 @@ func (s *Server) handleAuthenticatedMessage(sess *session, authenticated *authen
 				}
 			}
 			s.stopSharing(authenticated.roomID)
+			if s.telarRoomID != "" {
+				s.sendViewerPresence(authenticated.roomID)
+			}
 			sess.close(websocket.StatusNormalClosure, "Sharing stopped")
 			return
 		}

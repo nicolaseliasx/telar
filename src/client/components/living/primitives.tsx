@@ -352,16 +352,18 @@ export function SwitchItem({
   </span>;
 }
 
-export function NameTag({ name, identity }: { name: string; identity: string }) {
+export function NameTag({ name, identity, onEdit, editHint }: { name: string; identity: string; onEdit?: () => void; editHint?: string }) {
+  const Tag = onEdit ? "button" : "span";
   return (
     <Tooltip overflow={{ text: name, selector: ".lr-name-tag > span" }} className="lr-name-hint">
-      <span className="lr-name-tag">
+      <Tag className="lr-name-tag" type={onEdit ? "button" : undefined} onClick={onEdit}
+        aria-label={onEdit && editHint ? `${name}, ${editHint}` : undefined}>
         <i
           aria-hidden="true"
           style={{ backgroundColor: participantColor(identity) }}
         />
         <span>{name}</span>
-      </span>
+      </Tag>
     </Tooltip>
   );
 }

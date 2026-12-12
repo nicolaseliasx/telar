@@ -265,6 +265,10 @@ func DecodeServerMessage(data []byte) (ServerMessage, error) {
 		return decodeCoPlayPresence(data)
 	case "remote-input-peers":
 		return decodeRemoteInputPeers(data)
+	case "host-handoff-offer":
+		return decodeHostHandoffOffer(data)
+	case "host-handoff-status":
+		return decodeHostHandoffStatus(data)
 	case "room-interactions-ready":
 		return decodeRoomInteractionsReady(data)
 	case "room-interaction":

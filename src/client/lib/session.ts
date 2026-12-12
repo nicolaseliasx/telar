@@ -249,6 +249,10 @@ export function releaseHostRoom(): void {
   hostRoomClaim = null;
 }
 
+export function remembersHostRoom(roomId: string): boolean {
+  return (readStoredHostRoom("sessionStorage") ?? readStoredHostRoom("localStorage"))?.roomId === roomId;
+}
+
 export async function readHostRoom(): Promise<HostRoomIdentity | null> {
   const tabRoom = readStoredHostRoom("sessionStorage") ?? hostRoomClaim?.room;
   const room =

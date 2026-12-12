@@ -22,25 +22,25 @@ import {
   type CodeEntryPolicy,
   type RoutePolicy,
 } from "../../shared/protocol";
+import { DisplayNamePrompt } from "../components/living/DisplayNamePrompt";
 import { AppHeader, LedStrip } from "../components/living/Header";
-import { WelcomeLine } from "../components/living/WelcomeLine";
 import type { CouchEntry } from "../components/living/Couch";
 import { SharingSettings } from "../components/living/SharingSettings";
 import { HostShareControls } from "../components/living/HostShareControls";
 import { LiveAudioExclusion } from "../components/living/AudioExclusionSelect";
 import { RoomInteractions } from "../components/living/RoomInteractions";
-import { RoomChatOverlay, RoomChatOverlaySettings, RoomChatToggle } from "../components/living/RoomChatOverlay";
 import { PlaybackControls } from "../components/living/PlaybackControls";
-import { CopyRoomInvite, RoomInviteField } from "../components/living/RoomInviteControls";
+import { CopyRoomInvite, RoomInviteAddress, roomLinkForSharing } from "../components/living/RoomInviteControls";
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { useHostPreviewPlayback } from "../components/living/use-host-preview-playback";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
-import type { VideoFit } from "../media/video-geometry";
 import type { RoomInteractionSession } from "../lib/room-interactions";
 import type { RoomVoiceSession } from "../room-voice/session";
 import { useRoomVoiceMetrics, useRoomVoiceSnapshot } from "../room-voice/use-room-voice-state";
 import { describeVoiceConnection, voiceConnectionDetails } from "../room-voice/VoiceConnectionDetails";
 import { RoomVoicePanel, RoomVoiceControls, RoomVoiceSettings } from "../room-voice/RoomVoicePanel";
+import { shouldOpenRoomVoice } from "../room-voice/open-on-live";
+import { RoomLinkChip, currentRoomUrl } from "../components/living/RoomLinkChip";
 import { HostAudio } from "../media/host-audio";
 import { browserCaptureDevices } from "../media/capture-devices";
 import { ShareMicrophoneSettings } from "../components/living/ShareMicrophoneSettings";
@@ -51,7 +51,6 @@ import {
 } from "../components/living/CaptureSourcePicker";
 import { PawnDetail } from "../components/living/PawnDetail";
 import {
-  RoomAdmissionBadge,
   roomAdmission,
   RoomChip,
   RoomCodePlaceholder,
@@ -95,6 +94,7 @@ import {
   ApiError,
   getRuntimeCapabilities,
   createRoom,
+  reserveTelarPublisher,
   replaceOwnedRoom,
   updateRoomAccess,
 } from "../lib/api";
@@ -354,10 +354,11 @@ interface HostPageProps {
   natPredictionAvailable?: boolean;
   launchedByClient?: boolean;
   onAuthorizationRequired?: () => void;
+  singleRoom?: { roomId: string; endpoint: string; capture: MediaStream; finish: (notice?: CopyKey) => void };
 }
 
 type ShareSourceSelection =
-  | { kind: "browser"; source?: BrowserCaptureSource; deviceId?: string }
+  | { kind: "browser"; source?: BrowserCaptureSource; deviceId?: string; captured?: MediaStream }
   | {
       kind: "native";
       client: NativeClient;
@@ -377,6 +378,7 @@ export function HostPage({
   natPredictionAvailable = false,
   launchedByClient = false,
   onAuthorizationRequired,
+  singleRoom,
 }: HostPageProps = {}) {
   const copy = useCopy();
   const { lang, vis, t, titleFrames } = copy;
@@ -466,6 +468,7 @@ export function HostPage({
   const roomRef = useRef(room);
   const roomInitializationRef = useRef<Promise<void>>(Promise.resolve());
   useEffect(() => {
+    if (singleRoom) return;
     let mounted = true;
     roomInitializationRef.current = readHostRoom().then((stored) => {
       if (!mounted || roomRef.current !== null) return;
@@ -478,6 +481,31 @@ export function HostPage({
       releaseHostRoom();
     };
   }, []);
+  useEffect(() => {
+    if (!singleRoom) return;
+    // Let the synthetic StrictMode teardown finish before taking ownership of
+    // the capture already selected by the viewer.
+    const start = window.setTimeout(() => {
+      void startSharing({ kind: "browser", captured: singleRoom.capture });
+    }, 0);
+    return () => window.clearTimeout(start);
+  }, [singleRoom?.capture]);
+  useEffect(() => {
+    if (singleRoom && (phase === "error" || phase === "ended")) {
+      singleRoom.finish(phase === "error" ? "telar.captureFailed" : undefined);
+    }
+  }, [phase]);
+  const voiceOpenRequested = useRef(false);
+  useEffect(() => {
+    // Sharing opens room voice once; everyone, Host included, still joins by hand.
+    if (!singleRoom) return;
+    const live = phase === "live";
+    if (!live) { voiceOpenRequested.current = false; return; }
+    if (!roomVoiceSession || !shouldOpenRoomVoice({ live, connected: Boolean(roomVoiceSnapshot?.connected),
+      hasRoom: Boolean(roomVoiceSnapshot?.room), requested: voiceOpenRequested.current })) return;
+    roomVoiceSession.resumeAudio();
+    voiceOpenRequested.current = roomVoiceSession.command({ action: "join" });
+  }, [phase, roomVoiceSession, roomVoiceSnapshot?.connected, roomVoiceSnapshot?.room]);
   useEffect(() => {
     roomRef.current = room;
   }, [room]);
@@ -518,6 +546,8 @@ export function HostPage({
   const [displayNameDraft, setDisplayNameDraft] = useState(displayName);
   const [displayNameError, setDisplayNameError] = useState(false);
   const [editingDisplayName, setEditingDisplayName] = useState(false);
+  const [handoffStatus, setHandoffStatus] = useState<"pending" | "unavailable" | "declined" | "expired" | null>(null);
+  const [namePromptAction, setNamePromptAction] = useState<"share" | "create" | null>(null);
   const [viewerQualityEvidence, setViewerQualityEvidence] = useState<
     ReadonlyMap<string, ViewerQualityEvidencePresentation>
   >(() => new Map());
@@ -568,9 +598,8 @@ export function HostPage({
   ): void {
     setNoticeKey(key, comic, tone, vars);
   }
-  const [includeInviteCredential, setIncludeInviteCredential] = useState(true);
-  const roomLink = includeInviteCredential ? room?.inviteUrl : room?.canonicalUrl;
-  const roomLinkBlocked = !includeInviteCredential && room?.codeEntryPolicy === "private" && !viewerPasswordEnabled;
+  const includeInviteCredential = room?.codeEntryPolicy === "private";
+  const roomLink = roomLinkForSharing(room);
   const [copiedRoomLink, setCopiedRoomLink] = useState<string | null>(null);
   const copied = copiedRoomLink !== null && copiedRoomLink === roomLink;
   const copiedResetTimerRef = useRef<number | null>(null);
@@ -581,8 +610,6 @@ export function HostPage({
   const [sharingPaused, setSharingPaused] = useState(false);
   const [previewAutoPause, setPreviewAutoPause] = useState(() => readRoomPreferences().previewAutoPause);
   const [theaterMode, setTheaterMode] = useTheaterMode();
-  const [pictureFit, setPictureFit] = useState<VideoFit>(() => readRoomPreferences().pictureFit);
-  const [pictureRotation, setPictureRotation] = useState(() => readRoomPreferences().pictureRotation);
   const [showConnectionDetails, setShowConnectionDetails] = useState(false);
   const [showTopology, setShowTopology] = useState(false);
   const [joiningRoom, setJoiningRoom] = useState(false);
@@ -1069,7 +1096,7 @@ export function HostPage({
     activeGenerationRef.current = null;
     generationRef.current += 1;
     const currentRoom = roomRef.current;
-    if (notifyServer && currentRoom) {
+    if (notifyServer && currentRoom && !singleRoom) {
       writePreferredRoom(currentRoom.roomId);
     }
     disposeResources(notifyServer, keepRoomSession);
@@ -1727,6 +1754,10 @@ export function HostPage({
   }
 
   function requestSharing(): void {
+    if (!hasCustomDisplayName && !launchedByClient) {
+      setNamePromptAction("share");
+      return;
+    }
     setJoiningRoom(false);
     void openCaptureSourcePicker();
   }
@@ -2765,7 +2796,7 @@ export function HostPage({
     let authenticated = false;
     const hostClientId = getStableClientId("host", activeRoom.roomId);
     hostClientIdRef.current = hostClientId;
-    const hostFallback = defaultHostDisplayName(visRef.current);
+    const hostFallback = singleRoom ? "Visitante" : defaultHostDisplayName(visRef.current);
     const initialDisplayName = readDisplayName(hostFallback);
     displayNameRef.current = initialDisplayName;
     setDisplayName(initialDisplayName);
@@ -2787,7 +2818,12 @@ export function HostPage({
       {
         onStatus: (status) => {
           if (signalRef.current === signal && isCurrentRoomAuthority(activeRoom)) {
+            if (singleRoom && status === "reconnecting") {
+              endRoomSession({ key: "telar.captureFailed" }, "signal-failed");
+              return;
+            }
             setSignalStatus(status);
+            if (status !== "connected") setHandoffStatus(null);
             if (status === "connected") {
               setNoticeValue(current => current?.kind === "key" && current.key === "host.pause.signalRecovering" ? null : current);
             }
@@ -2805,6 +2841,19 @@ export function HostPage({
         },
         onMessage: (message) => {
           if (signalRef.current !== signal || !isCurrentRoomAuthority(activeRoom)) return;
+          if (message.type === "host-handoff-status") {
+            if (message.status !== "completed") {
+              setHandoffStatus(message.status);
+              return;
+            }
+            const destination = new URL(activeRoom.canonicalUrl);
+            const returnGrant = message.viewerGrant ?? readViewerGrant(activeRoom.roomId);
+            if (returnGrant) destination.hash = `v=${returnGrant}`;
+            disposeResources(false);
+            forgetRoom(activeRoom);
+            window.location.replace(destination);
+            return;
+          }
           if (message.type === "relay-volunteer") {
             if (message.roomCapacity === undefined) return;
             ordinaryRelayCapacityRef.current = message.roomCapacity;
@@ -2894,11 +2943,13 @@ export function HostPage({
             peersRef.current.forEach((peer) =>
               peer.updateIceConfig(message.iceConfig),
             );
-            void writeHostRoom(
-              activeRoom,
-              () => signalRef.current === signal && isCurrentRoomAuthority(activeRoom),
-            );
-            writePreferredRoom(activeRoom.roomId);
+            if (!singleRoom) {
+              void writeHostRoom(
+                activeRoom,
+                () => signalRef.current === signal && isCurrentRoomAuthority(activeRoom),
+              );
+              writePreferredRoom(activeRoom.roomId);
+            }
           }
           if (
             message.type === "sharing-started" &&
@@ -3032,7 +3083,8 @@ export function HostPage({
         nativeStarted = true;
       } else {
         // This must remain the first awaited operation in the button gesture.
-        captured = await captureBrowserSource(qualitySettingsRef.current, selection.source ?? "browser", selection.deviceId);
+        captured = selection.captured ??
+          await captureBrowserSource(qualitySettingsRef.current, selection.source ?? "browser", selection.deviceId);
       }
     } catch (error) {
       if (!isCurrentShare(generation, shareGeneration)) {
@@ -3107,7 +3159,15 @@ export function HostPage({
       await roomInitializationRef.current;
       if (!isCurrentShare(generation, shareGeneration)) return;
       createdRoom = roomRef.current;
-      if (!createdRoom) {
+      if (singleRoom) {
+        const token = await reserveTelarPublisher(singleRoom.endpoint);
+        if (!isCurrentShare(generation, shareGeneration)) return;
+        createdRoom = { roomId: singleRoom.roomId, hostToken: token,
+          canonicalUrl: window.location.href, codeEntryPolicy: "open", inviteUrl: null };
+        roomRef.current = createdRoom;
+        setRoom(createdRoom);
+        claimedRoom = true;
+      } else if (!createdRoom) {
         const response = await createRoom(
           creationProfileRef.current.codeEntryPolicy,
           creationProfileRef.current.roomPassword,
@@ -3134,7 +3194,7 @@ export function HostPage({
         setRoom(createdRoom);
         claimedRoom = true;
       }
-      const signal = connectRoomSignal(createdRoom, shareGeneration);
+      const signal = connectRoomSignal(createdRoom, shareGeneration, !singleRoom);
       if (hostRoomSessionAvailable) signal.startSharing(shareGeneration, qualitySettingsRef.current, routePolicyRef.current);
 
       signal.start();
@@ -3149,6 +3209,10 @@ export function HostPage({
       }
       activeGenerationRef.current = null;
       disposeResources(false);
+      if (singleRoom && error instanceof ApiError && error.status === 409) {
+        singleRoom.finish("telar.occupied");
+        return;
+      }
       if (
         error instanceof ApiError &&
         error.status === 401 &&
@@ -3653,15 +3717,15 @@ export function HostPage({
 
   async function copyRoomLink(): Promise<void> {
     const activeRoom = roomRef.current;
-    const link = includeInviteCredential ? activeRoom?.inviteUrl : activeRoom?.canonicalUrl;
-    if (!activeRoom || !link || roomLinkBlocked || roomMutating) {
+    const link = roomLinkForSharing(activeRoom);
+    if (!activeRoom || !link || roomMutating) {
       return;
     }
     const request = {};
     copyRoomLinkRequestRef.current = request;
     const current = () => copyRoomLinkRequestRef.current === request &&
       isCurrentRoomAuthority(activeRoom) &&
-      (includeInviteCredential ? roomRef.current?.inviteUrl : roomRef.current?.canonicalUrl) === link;
+      roomLinkForSharing(roomRef.current) === link;
     try {
       await navigator.clipboard.writeText(link);
       if (!current()) return;
@@ -3862,6 +3926,12 @@ export function HostPage({
     }
   }
 
+  function openDisplayNameEditor(): void {
+    setDisplayNameDraft(displayName);
+    setDisplayNameError(false);
+    setEditingDisplayName(true);
+  }
+
   function commitDisplayName(): void {
     const hostFallback = defaultHostDisplayName(vis);
     const saved = saveDisplayName(displayNameDraft, hostFallback);
@@ -3978,7 +4048,7 @@ export function HostPage({
       };
     },
   );
-  const hostDiagnosticsAvailable = Boolean(
+  const hostDiagnosticsAvailable = !singleRoom && Boolean(
     showConnectionDetails || (details && (stream || nativeActive)) || ownVoiceConnection || viewerOverviewEntries.length > 0,
   );
 
@@ -4000,7 +4070,8 @@ export function HostPage({
   // Startup and termination reasons refine the source status. Independent
   // operation results may coexist with it; wording is not a status identity.
   const titleContent = titleFrames(hostStatus.titleFrameKey);
-  useDocumentTitle([room?.roomId, titleContent.label, hostStatus.titleMarker], titleContent.variations,
+  useDocumentTitle(singleRoom ? [] : [room?.roomId, titleContent.label, hostStatus.titleMarker],
+    singleRoom ? [] : titleContent.variations,
     `${lang}:${vis}:${hostStatus.titleFrameKey}:${room?.roomId ?? ""}`);
   const audioBitrateCeiling = Math.min(MAX_AUDIO_SEND_BITRATE, nativeActive
     ? nativeConnection.current?.health.nativeMedia.maxAudioBitrate ?? MAX_AUDIO_SEND_BITRATE
@@ -4018,6 +4089,19 @@ export function HostPage({
 
   return (
     <div className="lr-app">
+      {namePromptAction && <DisplayNamePrompt onCancel={() => setNamePromptAction(null)} onSave={name => {
+        displayNameRef.current = name;
+        setDisplayName(name);
+        setDisplayNameDraft(name);
+        setHasCustomDisplayName(true);
+        setNamePromptAction(null);
+        signalRef.current?.setDisplayName(name);
+        if (namePromptAction === "create") void createIdleRoom();
+        else {
+          setJoiningRoom(false);
+          void openCaptureSourcePicker();
+        }
+      }} />}
       <AppHeader
         atHome
         onAppConnected={() => {
@@ -4057,7 +4141,7 @@ export function HostPage({
           >
             {stream || nativeActive ? (
               <video ref={videoRef} muted playsInline tabIndex={0}
-                style={{ objectFit: pictureFit }} aria-label={t("host.stageAria")} />
+                style={{ objectFit: "cover" }} aria-label={t("host.stageAria")} />
             ) : null}
             {(stream || nativeActive) && <PlaybackControls videoRef={videoRef} stream={stream}
               sharingAudio={{ ...shareVolume, switchingSource, available: nativeActive
@@ -4069,19 +4153,24 @@ export function HostPage({
               onReconnect={nativeActive ? () => { void reconnectNativePreview(); } : undefined}
               reconnectAvailable={nativeActive && !nativeMediaBridgeRef.current && !switchingSource && !changingQuality}
               theaterMode={theaterMode} onToggleTheater={() => setTheaterMode(value => !value)}
+              allowLocalPause={false}
+              showSettings={!singleRoom}
+              overlayAction={singleRoom && phase === "live" && (
+                <>
+                  <Btn id="host-switch-source" icon="switchSource" title="telar.switch"
+                    hint="hint-switch-source" disabled={switchingSource || changingQuality}
+                    busy={switchingSource && !sourceSwitchRef.current?.audioOnly}
+                    onClick={() => void switchSource("browser")} />
+                  <Btn id="host-stop-share" icon="stop" tone="danger" title="telar.stop"
+                    hint="hint-share-stop" onClick={() => endSharing({ key: "host.stopNotice" })} />
+                </>
+              )}
               onPlay={previewPlayback.onPlay}
-              onPause={previewPlayback.onPause}
-              overlayAction={<RoomChatToggle session={interactionSession} />}
-              overlaySettings={interactionSession && <RoomChatOverlaySettings session={interactionSession} />}
-              settings={{ pictureFit, pictureRotation,
+              settings={{
                 preview: { autoPause: previewAutoPause, onChange: autoPause => {
                   setPreviewAutoPause(autoPause); saveRoomPreferences({ previewAutoPause: autoPause });
                 } },
-                setPictureFit: fit => { setPictureFit(fit); saveRoomPreferences({ pictureFit: fit }); },
-                setPictureRotation: rotation => { setPictureRotation(rotation); saveRoomPreferences({ pictureRotation: rotation }); },
               }} />}
-            <RoomChatOverlay session={room ? interactionSession : null}
-              visible={phase === "live" && !nativeSources && !sharingPaused && !(switchingSource && !sourceSwitchRef.current?.audioOnly) && !previewPlayback.suspended} />
             {nativeSources ? (
               <CaptureSourcePicker
                 nativeSources={nativeSources}
@@ -4108,10 +4197,9 @@ export function HostPage({
                 initialShowCaptureBorder={showCaptureBorder}
                 initialExcludeAudio={nativeSourceSelectionRef.current?.excludeAudio}
               />
-            ) : !stream &&
+            ) : !singleRoom && !stream &&
               (phase === "idle" || phase === "ended" || phase === "error") ? (
               <div className="lr-tv-overlay">
-                {phase === "idle" ? <WelcomeLine /> : null}
                 <div className="lr-entry-actions">
                   <span className="lr-entry-action">
                     <Tooltip kind="hint-share-start" text={vis ? undefined : t("host.start")} align="start">
@@ -4204,8 +4292,10 @@ export function HostPage({
               />
             ) : null}
           </StageTv>
+        </div>
+        <aside className="lr-room-sidebar" aria-label={t("common.roomCode")}>
           <HostShareControls
-            actions={phase === "live" ? <>
+            actions={phase === "live" && !singleRoom ? <>
               <Btn
                 id="host-switch-source"
                 icon="switchSource"
@@ -4265,7 +4355,7 @@ export function HostPage({
               disabled={switchingSource || changingQuality}
               onClick={toggleSharingPause}
             />}
-            ending={phase === "live" ? (
+            ending={phase === "live" && !singleRoom ? (
               <Btn
                 id="host-stop-share"
                 icon="stop"
@@ -4424,6 +4514,21 @@ export function HostPage({
             }
           />
           <RoomInteractions session={room ? interactionSession : null}
+            participantActions={({ peerId }) => !singleRoom && room && viewers.some(viewer => viewer.peerId === peerId) && <>
+              <button
+                type="button"
+                className="lr-person-menu-details lr-pass-host"
+                disabled={roomMutating || signalStatus !== "connected" || handoffStatus === "pending"}
+                onClick={() => {
+                  const viewerGrant = readViewerGrant(room.roomId);
+                  const sent = signalRef.current?.send({
+                    type: "offer-host-handoff", peerId, viewerGrant: viewerGrant ?? undefined,
+                  });
+                  setHandoffStatus(sent ? "pending" : "unavailable");
+                }}
+              >{t("handoff.pass")}</button>
+              {handoffStatus && <p className="lr-interaction-status" role="status">{t(`handoff.${handoffStatus}`)}</p>}
+            </>}
             voiceState={roomVoice}
             voice={room && roomVoiceSession ? {
               content: onSelect => <RoomVoicePanel session={roomVoiceSession} onSelectParticipant={onSelect}
@@ -4456,35 +4561,31 @@ export function HostPage({
             }}
             entries={couchEntries}
             selectedKey={selectedPawn}
-            onSelect={(key) =>
+            onSelect={singleRoom ? undefined : (key) =>
               setSelectedPawn((current) => (current === key ? null : key))
             }
           />
-        </div>
-
-        <div className="lr-deck">
+          <div className="lr-deck">
           <div className="lr-row lr-host-summary-row">
-            <div className="lr-row-group lr-host-room-slot">
+            {!singleRoom && <div className="lr-row-group lr-host-room-slot">
               <FieldCap k="common.roomCode" />
-              {room ? <>
-                <RoomChip
-                  roomId={room.roomId}
-                  onReplace={replaceCurrentRoom}
-                  replaceDisabled={phase === "starting" || roomMutating}
-                />
-                {activeCodeEntryPolicy ? (
-                  <RoomAdmissionBadge
-                    policy={activeCodeEntryPolicy}
-                    passwordEnabled={viewerPasswordEnabled}
-                  />
-                ) : null}
-              </> : <RoomCodePlaceholder
-                onCreate={hostRoomSessionAvailable ? () => void createIdleRoom() : undefined}
+              {room ? <RoomChip roomId={room.roomId} /> : <RoomCodePlaceholder
+                onCreate={hostRoomSessionAvailable ? () => {
+                  if (!hasCustomDisplayName && !launchedByClient) setNamePromptAction("create");
+                  else void createIdleRoom();
+                } : undefined}
                 disabled={roomMutating || phase === "starting"}
                 busy={roomMutation === "creation"}
               />}
-            </div>
+            </div>}
             <div className="lr-host-personal-controls">
+              {singleRoom && <RoomLinkChip url={currentRoomUrl()} />}
+              {room && (!singleRoom || phase === "live") && (
+                <span className="lr-row-group lr-host-role">
+                  <Glyph name="tv" size={17} />
+                  <b>{t(singleRoom ? "telar.live" : "handoff.currentHost")}</b>
+                </span>
+              )}
               <div className="lr-row-group lr-group-name lr-host-identity-slot">
                 {editingDisplayName ? (
                   <form
@@ -4533,19 +4634,17 @@ export function HostPage({
                     <NameTag
                       name={displayName}
                       identity={hostIdentity}
+                      onEdit={openDisplayNameEditor}
+                      editHint={singleRoom ? t("host.nameEdit") : undefined}
                     />
-                    <Btn
+                    {!singleRoom && <Btn
                       icon="pencil"
                       cap="common.edit"
                       collapsibleCaption
                       title="host.nameEdit"
                       hint="hint-rename"
-                      onClick={() => {
-                        setDisplayNameDraft(displayName);
-                        setDisplayNameError(false);
-                        setEditingDisplayName(true);
-                      }}
-                    />
+                      onClick={openDisplayNameEditor}
+                    />}
                   </>
                 )}
                 {displayNameError ? (
@@ -4558,75 +4657,35 @@ export function HostPage({
                   />
                 ) : null}
               </div>
-              <div className="lr-row-group lr-group-actions lr-host-diagnostics-slot">
-                <Btn
-                  icon="gauge"
-                  cap="host.details"
-                  title={
-                    showConnectionDetails
-                      ? "host.details.hide"
-                      : "host.details.show"
-                  }
-                  hint={showConnectionDetails ? "hint-collapse" : "hint-details"}
-                  tone={showConnectionDetails ? "on" : undefined}
-                  expanded={showConnectionDetails}
-                  controls="host-details-panel host-viewer-overview"
-                  disabled={!hostDiagnosticsAvailable}
-                  onClick={() =>
-                    setShowConnectionDetails((current) => !current)
-                  }
-                />
-                <Btn
-                  icon="network"
-                  cap="host.topology"
-                  title={
-                    showTopology
-                      ? "host.topology.hide"
-                      : "host.topology.show"
-                  }
-                  hint={showTopology ? "hint-collapse" : "hint-topology"}
-                  tone={showTopology ? "on" : undefined}
-                  expanded={showTopology}
-                  controls="room-topology"
-                  onClick={() => setShowTopology((current) => !current)}
-                />
-              </div>
+
 
             </div>
           </div>
 
-          {room ? (
-            <Row label={t("host.policy")}>
+          {!singleRoom && activeCodeEntryPolicy && <div className="lr-row lr-quick-invite">
+            {roomLink ? <>
+              <RoomInviteAddress url={roomLink} isPrivate={includeInviteCredential} />
+              <CopyRoomInvite {...{ roomLink, roomMutating, includeInviteCredential, copied }}
+                roomLinkBlocked={false} onCopy={() => void copyRoomLink()} />
+            </> : (
+              <Btn icon="link" cap="host.invite.generate" title="host.invite.generate"
+                disabled={roomMutating} onClick={() => void changeViewerGrant("rotate")} />
+            )}
+          </div>}
+
+          {!singleRoom && <details className="lr-sidebar-details lr-room-advanced">
+            <summary>{t("host.roomAdvanced")}</summary>
+            {room && <Row label={t("host.policy")}>
               <RowGroup actions>
-                <CopyRoomInvite {...{ roomLink, roomLinkBlocked, roomMutating, includeInviteCredential, copied }}
-                  onCopy={() => void copyRoomLink()} />
-                <Btn
-                  icon="refresh"
-                  cap="host.invite.rotateShort"
-                  title="host.invite.rotate"
-                  hint="hint-rotate-invite"
-                  disabled={roomMutating}
-                  onClick={() => void changeViewerGrant("rotate")}
-                />
-                <Btn
-                  icon="linkOff"
-                  tone="danger"
-                  cap="host.invite.revokeShort"
-                  title="host.invite.revoke"
-                  hint="hint-revoke-invite"
-                  disabled={!room.inviteUrl || roomMutating}
-                  onClick={() => void changeViewerGrant("revoke")}
-                />
+                <RoomChip roomId={room.roomId} showCode={false} onReplace={replaceCurrentRoom}
+                  replaceDisabled={phase === "starting" || roomMutating} />
+                <Btn icon="refresh" cap="host.invite.rotateShort" title="host.invite.rotate"
+                  hint="hint-rotate-invite" disabled={roomMutating}
+                  onClick={() => void changeViewerGrant("rotate")} />
+                <Btn icon="linkOff" tone="danger" cap="host.invite.revokeShort" title="host.invite.revoke"
+                  hint="hint-revoke-invite" disabled={!room.inviteUrl || roomMutating}
+                  onClick={() => void changeViewerGrant("revoke")} />
               </RowGroup>
-              <RoomInviteField {...{ roomLink, roomLinkBlocked, roomMutating, includeInviteCredential }}
-                onCredentialChange={checked => {
-                  copyRoomLinkRequestRef.current = null;
-                  setCopiedRoomLink(null);
-                  setIncludeInviteCredential(checked);
-                }} />
-              {roomLinkBlocked ? <Pill icon="lock" tone="warn" comic="hint-policy-private"
-                label={t("host.invite.credentialRequired")} /> : null}
-              <span className="lr-divider" aria-hidden="true" />
               <RowGroup>
                 <span
                   className="lr-toggle"
@@ -4686,20 +4745,6 @@ export function HostPage({
                       <Cap k="join.password" />
                     </button>
                   </Tooltip>
-                ) : null}
-                {!room.inviteUrl && activeCodeEntryPolicy !== null ? (
-                  <Pill
-                    icon="link"
-                    label={t(
-                      activeCodeEntryPolicy === "open"
-                        ? "host.invite.emptyOpen"
-                        : viewerPasswordEnabled
-                          ? "host.invite.emptyPassword"
-                          : "host.invite.emptyPrivate",
-                    )}
-                    comic="hint-invite-link"
-                    tone="off"
-                  />
                 ) : null}
               </RowGroup>
               {activeCodeEntryPolicy === "private" && passwordOpen ? (
@@ -4784,8 +4829,44 @@ export function HostPage({
                   </form>
                 </RowGroup>
               ) : null}
-            </Row>
-          ) : null}
+            </Row>}
+              <details className="lr-sidebar-details">
+                <summary>{t("host.details")}</summary>
+                <div className="lr-row-group lr-group-actions lr-host-diagnostics-slot">
+                <Btn
+                  icon="gauge"
+                  cap="host.details"
+                  title={
+                    showConnectionDetails
+                      ? "host.details.hide"
+                      : "host.details.show"
+                  }
+                  hint={showConnectionDetails ? "hint-collapse" : "hint-details"}
+                  tone={showConnectionDetails ? "on" : undefined}
+                  expanded={showConnectionDetails}
+                  controls="host-details-panel host-viewer-overview"
+                  disabled={!hostDiagnosticsAvailable}
+                  onClick={() =>
+                    setShowConnectionDetails((current) => !current)
+                  }
+                />
+                <Btn
+                  icon="network"
+                  cap="host.topology"
+                  title={
+                    showTopology
+                      ? "host.topology.hide"
+                      : "host.topology.show"
+                  }
+                  hint={showTopology ? "hint-collapse" : "hint-topology"}
+                  tone={showTopology ? "on" : undefined}
+                  expanded={showTopology}
+                  controls="room-topology"
+                  onClick={() => setShowTopology((current) => !current)}
+                />
+              </div>
+              </details>
+          </details>}
 
           {showConnectionDetails && (details && (stream || nativeActive) || ownVoiceConnection) ? (
             <Row sub>
@@ -4847,6 +4928,7 @@ export function HostPage({
             </Row>
           ) : null}
         </div>
+        </aside>
       </main>
     </div>
   );

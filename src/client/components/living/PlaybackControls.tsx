@@ -28,7 +28,7 @@ export type SharingAudioControl = Pick<ViewerAudioSnapshot, "level" | "muted"> &
 export function PlaybackControls({
   videoRef, stream, audioTrackKey, audioAvailable, canPlay, theaterMode, onPlay, onPause,
   onToggleTheater, onReconnect, reconnectAvailable,
-  overlayAction, overlaySettings, remoteActions, settings, sharingAudio,
+  overlayAction, overlaySettings, remoteActions, settings, sharingAudio, allowLocalPause = true, showSettings,
 }: {
   videoRef: RefObject<HTMLVideoElement | null>;
   stream: MediaStream | null;
@@ -38,6 +38,7 @@ export function PlaybackControls({
   theaterMode: boolean;
   onPlay: () => void;
   onPause?: () => void;
+  allowLocalPause?: boolean;
   onToggleTheater: () => void;
   onReconnect?: () => void;
   reconnectAvailable?: boolean;
@@ -45,6 +46,7 @@ export function PlaybackControls({
   overlaySettings?: ReactNode;
   remoteActions?: ReactNode;
   settings?: PlaybackSettingsProps;
+  showSettings?: boolean;
   sharingAudio?: SharingAudioControl;
 }) {
   const audioRef = useRef<ViewerAudio | null>(null);
@@ -68,7 +70,7 @@ export function PlaybackControls({
     if (video.paused) {
       audioRef.current?.resume();
       onPlay();
-    } else {
+    } else if (allowLocalPause) {
       video.pause();
       onPause?.();
     }
@@ -137,7 +139,7 @@ export function PlaybackControls({
   return <PlaybackControlsView controlsRef={controlsRef} visibility={visibility} audio={displayedAudio}
     sharingAudio={controlsSharingAudio} audioControlAvailable={sharingAudio?.available}
     switchingAudioSource={sharingAudio?.switchingSource}
-    paused={paused} hasAudio={hasAudio && audioAvailable !== false} canPlay={canPlay} theaterMode={theaterMode}
+    allowLocalPause={allowLocalPause} paused={paused} hasAudio={hasAudio && audioAvailable !== false} canPlay={canPlay} theaterMode={theaterMode}
     fullscreen={fullscreen} fullscreenFailed={fullscreenFailed} picture={picture}
     togglePlayback={togglePlayback} toggleFullscreen={toggleFullscreen}
     toggleMute={() => {
@@ -149,7 +151,8 @@ export function PlaybackControls({
       audioRef.current?.setLevel(level);
       audioRef.current?.setMuted(false);
     }} onToggleTheater={onToggleTheater} onReconnect={onReconnect}
-    reconnectAvailable={reconnectAvailable} overlayAction={overlayAction} overlaySettings={overlaySettings} remoteActions={remoteActions} settings={settings} />;
+    reconnectAvailable={reconnectAvailable} overlayAction={overlayAction} overlaySettings={overlaySettings} remoteActions={remoteActions} settings={settings}
+    showSettings={showSettings} />;
 }
 
 // The film shares the rendered controls; the component above alone owns media effects.
@@ -157,7 +160,7 @@ export function PlaybackControlsView({
   controlsRef, visibility, audio, paused, hasAudio, canPlay, theaterMode,
   fullscreen, fullscreenFailed, picture, togglePlayback, toggleFullscreen,
   toggleMute, setLevel, onToggleTheater, onReconnect, reconnectAvailable, overlayAction, overlaySettings, remoteActions, settings,
-  sharingAudio = false, audioControlAvailable = true, switchingAudioSource = false,
+  sharingAudio = false, audioControlAvailable = true, switchingAudioSource = false, allowLocalPause = true, showSettings = true,
 }: {
   controlsRef?: RefObject<HTMLDivElement | null>; visibility?: PlaybackVisibility;
   audio: ViewerAudioSnapshot; paused: boolean; hasAudio: boolean; canPlay: boolean;
@@ -168,7 +171,8 @@ export function PlaybackControlsView({
   setLevel: (level: number) => void; onToggleTheater: () => void; onReconnect?: () => void;
   reconnectAvailable?: boolean; overlayAction?: ReactNode; overlaySettings?: ReactNode; remoteActions?: ReactNode;
   settings?: PlaybackSettingsProps;
-  sharingAudio?: boolean; audioControlAvailable?: boolean; switchingAudioSource?: boolean;
+  showSettings?: boolean;
+  allowLocalPause?: boolean; sharingAudio?: boolean; audioControlAvailable?: boolean; switchingAudioSource?: boolean;
 }) {
   const { t, vis, lang } = useCopy();
   const showSoundHelp = canPlay && !hasAudio && !sharingAudio;
@@ -209,11 +213,11 @@ export function PlaybackControlsView({
       role="group" aria-label={t("playback.controls")} data-tooltip-controls="playback">
       <div className="lr-playback-main">
         <span className="lr-playback-watch">
-          <Btn icon={paused ? "play" : "pause"}
+          {allowLocalPause && <Btn icon={paused ? "play" : "pause"}
             draw="playback-state"
             title={paused ? "playback.play" : "playback.pause"}
             hint={paused ? "hint-local-play" : "hint-local-pause"}
-            disabled={!canPlay} onClick={togglePlayback} />
+            disabled={!canPlay} onClick={togglePlayback} />}
           <Btn icon={!hasAudio || silent ? "speakerOff" : "speaker"}
             draw="playback-sound"
             title={audioBlocked ? audioBlockedTitle
@@ -234,13 +238,13 @@ export function PlaybackControlsView({
           </span>
         </span>
         {remoteActions}
-        <span className="lr-playback-view" role="group" aria-label={t("playback.viewControls")}>
+        {(showSettings || settings?.pictureFit || overlayAction) && <span className="lr-playback-view" role="group" aria-label={t("playback.viewControls")}>
           {overlayAction}
-          {settings && <span className="lr-playback-picture-actions"><PlaybackPictureControls settings={settings} /></span>}
-          <PlaybackMore anchor={barRef} settings={settings} overlaySettings={overlaySettings}
+          {settings?.pictureFit && <span className="lr-playback-picture-actions"><PlaybackPictureControls settings={settings} /></span>}
+          {showSettings && <PlaybackMore anchor={barRef} settings={settings} overlaySettings={overlaySettings}
             soundHelp={showSoundHelp ? soundGuide : undefined}
-            onReconnect={onReconnect} reconnectAvailable={reconnectAvailable} />
-        </span>
+            onReconnect={onReconnect} reconnectAvailable={reconnectAvailable} />}
+        </span>}
       </div>
       <span className="lr-playback-window" role="group" aria-label={t("playback.windowControls")}>
         {displayActions}
@@ -273,7 +277,7 @@ function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnec
   const panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const detailed = Boolean(settings?.preview || settings?.buffering || settings?.remoteTouch || overlaySettings || settings?.route || settings?.relayVolunteer || onReconnect || soundHelp);
-  const available = detailed || Boolean(settings);
+  const available = detailed || Boolean(settings?.pictureFit);
   useAnchoredPopover(anchor, panel, { align: "center", minVisibleHeight: 160, enabled: available });
   const reconnect = onReconnect ? <Btn icon="refresh" title="viewer.reconnect" size="dense" hint="hint-reconnect" draw="playback-reconnect"
     cap="viewer.reconnect" disabled={!reconnectAvailable} onClick={() => {
@@ -289,7 +293,7 @@ function PlaybackMore({ anchor, settings, overlaySettings, onReconnect, reconnec
         <h3>{t("playback.more")}</h3>
         <Btn icon="x" title="common.close" hint="hint-close" quiet size="compact" onClick={() => panel.current?.hidePopover()} />
       </header>
-      <PlaybackSettings {...settings} picture={settings} overlaySettings={overlaySettings} reconnect={reconnect} />
+      <PlaybackSettings {...settings} picture={settings?.pictureFit ? settings : undefined} overlaySettings={overlaySettings} reconnect={reconnect} />
       {soundHelp && <a className="lr-btn is-quiet" href={soundHelp} target="_blank" rel="noopener noreferrer">{t("playback.soundHelp")}</a>}
     </div>
   </span>;

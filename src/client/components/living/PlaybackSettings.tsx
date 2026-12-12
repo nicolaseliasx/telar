@@ -12,11 +12,14 @@ import "./playback-controls.css";
 
 const INITIAL_MANUAL_BUFFER_TARGET_MS = 300;
 
-export interface PlaybackSettingsProps {
+interface PlaybackPictureSettings {
   pictureFit: VideoFit;
   setPictureFit: (fit: VideoFit) => void;
   pictureRotation: VideoRotation;
   setPictureRotation: (rotation: VideoRotation) => void;
+}
+
+export type PlaybackSettingsProps = (PlaybackPictureSettings | Partial<Record<keyof PlaybackPictureSettings, never>>) & {
   buffering?: {
     target: number | null;
     status: "supported" | "unsupported" | "failed" | null;
@@ -40,10 +43,10 @@ export interface PlaybackSettingsProps {
     onChange: (preference: ViewerRoutePreference) => void;
   };
   relayVolunteer?: RelayCapacitySettings;
-}
+};
 
 export function PlaybackPictureControls({ settings, captions = false }: {
-  settings: Pick<PlaybackSettingsProps, "pictureFit" | "setPictureFit" | "pictureRotation" | "setPictureRotation">;
+  settings: PlaybackPictureSettings;
   captions?: boolean;
 }) {
   const { t } = useCopy();
@@ -76,7 +79,7 @@ export function RemoteTouchSettings({ mode, onChange }: NonNullable<PlaybackSett
 
 // Local display and connection intent; media and routing keep their owners.
 export function PlaybackSettings({ picture, preview, remoteTouch, route, relayVolunteer, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "route" | "relayVolunteer" | "buffering"> & {
-  picture?: PlaybackSettingsProps;
+  picture?: PlaybackPictureSettings;
   overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t, vis } = useCopy();

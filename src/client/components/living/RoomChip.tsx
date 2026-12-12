@@ -144,10 +144,12 @@ export function RoomChip({
   roomId,
   onReplace,
   replaceDisabled = false,
+  showCode = true,
 }: {
   roomId: string;
   onReplace?: () => void | Promise<void>;
   replaceDisabled?: boolean;
+  showCode?: boolean;
 }) {
   const { vis } = useCopy();
   const [confirming, setConfirming] = useState(false);
@@ -169,7 +171,7 @@ export function RoomChip({
 
   return (
     <span className="lr-room-chip">
-      <Lcd code={roomId} />
+      {showCode && <Lcd code={roomId} />}
       {onReplace ? (
         confirming ? (
           <>

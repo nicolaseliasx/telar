@@ -56,6 +56,7 @@
 .lr-tv:has(.lr-remote-password, .lr-playback :is([popover]:popover-open, [popover].\:popover-open)) .lr-playback-reveal { visibility: hidden; }
 .lr-tv-screen:has(> .lr-remote-password) > .lr-playback { opacity: 1; transform: none; pointer-events: auto; }
 .lr-tv-screen:has(> .lr-playback) > .lr-tv-overlay { grid-area: 1 / 1 / 2 / 2; }
+.lr-tv-screen:has(> .lr-playback) > .lr-tv-overlay.lr-telar-action { grid-area: 1 / 1 / 3 / 2; }
 /* Dim the whole picture, including behind the bar; only the message reserves it. */
 .lr-tv-screen:has(> .lr-playback)::after { grid-area: 1 / 1 / 3 / 2; }
 .lr-tv-screen:has(> .lr-playback.is-hidden) > video { cursor: none; }
@@ -72,6 +73,7 @@
 .lr-playback-level.is-boosted { color: var(--action-text); }
 .lr-playback :is(.lr-remote-controls, .lr-playback-view), .lr-playback-window { display: inline-flex; align-items: center; flex: none; gap: 4px; }
 .lr-playback :is(.lr-remote-controls, .lr-playback-view)::before, .lr-playback-window::before { content: ""; flex: none; width: 1px; height: 20px; margin-right: 4px; background: var(--control-edge); }
+.lr-playback:not(:has(.lr-playback-view, .lr-remote-controls)) > .lr-playback-window::before { content: none; }
 .lr-playback-picture-actions { display: inline-flex; align-items: center; gap: 4px; }
 .lr-playback-more { display: inline-flex; }
 .lr-playback-more.is-compact-only, .lr-playback .lr-playback-compact-picture { display: none; }

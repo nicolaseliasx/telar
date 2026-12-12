@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#171a20" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
     <meta name="theme-color" content="#f4f3ef" media="(prefers-color-scheme: light)">
     <link rel="icon" href="/favicon.ico">
     <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
     <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg">
-    <title>Piik</title>
+    <title>Telar</title>
     <script>
       const systemTheme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
       let theme;
@@ -21,7 +21,7 @@
         if (themes.includes(launchTheme)) theme = launchTheme;
         if (launchTheme === "system") theme = systemTheme;
       }
-      document.documentElement.dataset.theme = themes.includes(theme) ? theme : systemTheme;
+      document.documentElement.dataset.theme = themes.includes(theme) ? theme : launch.get("piik-client") === "1" ? systemTheme : "dark";
     </script>
   </head>
   <body>

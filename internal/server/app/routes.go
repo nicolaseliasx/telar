@@ -19,6 +19,7 @@ import (
 
 var (
 	roomReplacementPath = regexp.MustCompile(`^/api/rooms/([1-9][0-9]{3})/replacement$`)
+	roomHandoffPath     = regexp.MustCompile(`^/api/rooms/([1-9][0-9]{3})/handoff$`)
 	roomAccessPath      = regexp.MustCompile(`^/api/rooms/([1-9][0-9]{3})/access$`)
 )
 
@@ -101,8 +102,41 @@ func (s *Server) route(
 		return
 	}
 
+	if s.config.TelarRoomID != "" {
+		if path == "/api/telar" || strings.HasPrefix(path, "/api/telar/") {
+			s.handleTelarRoom(writer, request, signaling, strings.TrimPrefix(path, "/api/telar"))
+			return
+		}
+		if path == "/api/rooms" || strings.HasPrefix(path, "/api/rooms/") {
+			noStoreJSON(writer)
+			notFoundJSON(writer, request)
+			return
+		}
+	}
+
 	if match := roomReplacementPath.FindStringSubmatch(path); match != nil {
 		s.handleRoomReplacement(writer, request, signaling, match[1])
+		return
+	}
+
+	if match := roomHandoffPath.FindStringSubmatch(path); match != nil {
+		noStoreJSON(writer)
+		if !allowMethod(writer, request, http.MethodPost) {
+			return
+		}
+		token, authorized := s.authorizedRoomHostToken(writer, request)
+		if !authorized {
+			return
+		}
+		accepted, err := signaling.AcceptHostHandoff(match[1], token)
+		switch {
+		case err != nil:
+			sendJSON(writer, http.StatusInternalServerError, errorBody{"Could not transfer the room"})
+		case !accepted:
+			sendJSON(writer, http.StatusNotFound, errorBody{"The host offer is no longer available"})
+		default:
+			sendJSON(writer, http.StatusOK, struct{}{})
+		}
 		return
 	}
 

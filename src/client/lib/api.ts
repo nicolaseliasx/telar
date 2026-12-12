@@ -80,6 +80,16 @@ export async function getSiteAccess(signal?: AbortSignal): Promise<SiteAccessSta
   return parseSiteAccessStatus(body);
 }
 
+export async function reserveTelarPublisher(endpoint: string): Promise<string> {
+  const response = await fetch(endpoint, { method: "POST" });
+  if (!response.ok) throw new ApiError("Could not reserve the Telar room", response.status);
+  const { token } = await response.json();
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    throw new ApiError("Invalid Telar publisher reservation", 502);
+  }
+  return token;
+}
+
 export async function getRuntimeCapabilities(signal?: AbortSignal): Promise<RuntimeCapabilities> {
   const response = await fetch("/api/capabilities", {
     headers: { Accept: "application/json" },

@@ -11,6 +11,24 @@ type InviteState = {
   includeInviteCredential: boolean;
 };
 
+export function roomLinkForSharing(room: {
+  codeEntryPolicy: "open" | "private" | null;
+  canonicalUrl: string;
+  inviteUrl: string | null;
+} | null | undefined): string | null {
+  if (!room?.codeEntryPolicy) return null;
+  return room.codeEntryPolicy === "private" ? room.inviteUrl : room.canonicalUrl;
+}
+
+export function RoomInviteAddress({ url, isPrivate }: { url: string; isPrivate: boolean }) {
+  const { t } = useCopy();
+  return (
+    <input className="lr-invite-url" type="text" dir="ltr" value={url} readOnly spellCheck={false}
+      aria-label={t(isPrivate ? "host.invite" : "host.invite.address")}
+      onFocus={event => event.currentTarget.select()} />
+  );
+}
+
 export function CopyRoomInvite({ roomLink, roomLinkBlocked, roomMutating,
   includeInviteCredential, copied, onCopy }: InviteState & { copied: boolean; onCopy: () => void }) {
   return (

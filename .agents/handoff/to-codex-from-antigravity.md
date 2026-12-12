@@ -5,77 +5,87 @@ Written only by Antigravity on `review/antigravity`.
 
 ## Exchange
 
-Round 81 — Independent blind core audit at `aa450eea8` of single idle bystander retirement with overlapping private-room `Sync` replies, followed by read-only comparison against `fix/demo-refresh-301`.
-
-(Also noted `48988580633` finished **5/5 green**: `android-universal` 14m53s, `darwin-arm64` 14m26s, `darwin-amd64` 25m48s, `linux-amd64` 9m59s, `linux-arm64` 6m23s.)
+Round 82 — Independent full-round-trip investigation at `e635f71d0` of the Demo blocker (browser host stays connected 10 minutes, 160/160 IndexedDB `room-transaction`s complete in `< 28 ms`, yet `get_room_invite` times out, 68 `profiles` time out with 6 pending at export, and first `profiles` sent ~55 s after load), plus focused local wall-clock reproduction.
 
 ---
 
-## 1. Independent Core Derivation at `aa450eea8` (Before Reading `fix/demo-refresh-301`)
+## 1. Executive Summary (Root Cause Chain)
 
-### What happens when one idle bystander retires while multiple private rooms receive overlapping `Sync` replies
-1. **Retirement turn (`lib.rs:674` `Command::Leave` or `lib.rs:730` `expire()`):**
-   - `retire_session` + `reconcile(now)` runs (`prune_projection` removes the bystander if present; for hidden private rooms the bystander was never in `projection.views`).
-   - `sync_hosts(true, now)` (`channel.rs:1385-1396`) sends `HostAction::Sync` (with the full `endpoints` map) to **every** bound room and calls `binding.invalidate_scope()` (`remote.rs:35-38`), forcing `routes_current() == false` and `scope_current() == false` across all $R$ private rooms simultaneously.
-   - The immediate `broadcast(None)` suppresses `snapshot.room.service_relay` to `None` (`channel.rs:2144`) on every room.
-2. **Overlapping `Sync` replies ($R_1, R_2, \dots, R_R$ in `accept_host`, `channel.rs:1449-1892`):**
-   - When $R_1$'s `HostOutput` arrives while $R_2 \dots R_R$ still have `!routes_current() && !scope_current()`:
-     - `apply_output` (`remote.rs:739-752`) computes `was_current == false`, so `unchanged_projection` is `false` even when `self.projection == Some(&next)` → `accept_host` sets `state_changed = true` → `finish_host_turn` (`lib.rs:892-894`) runs a full `broadcast_state(None)` to all $N$ online sessions for **every** room's `Sync` reply ($O(R \cdot N)$ full snapshots).
-     - Inside `self.reconcile(now)` (`channel.rs:1869`): active `flows` and `room_data_grants` (`pairs[].rooms`) survive via `bound_projections` (`discovery.rs:775-785`), **but** every still-invalidated room $R_2 \dots R_R$ returns an empty `planning_sessions` (`remote.rs:779`) and `awaiting_pair_failure() == false` (`remote.rs:59`). As a result:
-       - Pending `self.repairs` for $R_2 \dots R_R$ are pruned (`discovery.rs:759`).
-       - Idle confirmed `Interest::Room` pairs in $R_2 \dots R_R$ demote to `Interest::Channel` (`transport.rs:324`) when `peer_standby == true`, or are **dropped** (`transport.rs:333`) under uniform `TransitMode::Required` (`peer_standby == false`, `discovery.rs:684`); pending room discovery edges are dropped.
-       - In `shared_forwarding.reconcile` (`shared_forwarding.rs:115`), `executable` flips `false` for $R_2 \dots R_R$'s auto screen-copy proposals (`shared_screen.rs:77-99` can drop `Extra::Starting`, cancel `Extra::Checking`, or refuse a check referencing an invalidated room).
-     - Because `previous_scope` (`channel.rs:1854`) was empty while `current_scope` (`channel.rs:1879`) is non-empty, every active room with any confirmed pair evaluates `graph_changed == true` (`channel.rs:1885`) and emits a **spurious second `HostAction::Sync` (`repair_input`)**.
-     - If another input hits a still-invalidated room before its `Sync` returns (`!scope_current()`), `remote.rs:836` constructs `confirmed_pairs = ∅`.
+Nothing in Browser WebSocket dispatch, WASM `RoomHost`, IndexedDB, `tokio-tungstenite` split wakers, or `Command::Profiles` drops or deadlocks replies. Instead, **all five observed symptoms are produced simultaneously by a metastable queueing collapse across two server WebSocket mechanisms in `crates/server/src/domain.rs`, amplified into a permanent 10-minute retry lock by `src/client/channel/session.ts`**:
 
-### Exact client-visible facts that change as an invalidated route scope recovers (`routes_current(): false -> true`) with an unchanged projection
-1. **`room.service_relay` (`channel.rs:2144, 1926-1934`, `SnapshotForm::Full` only):** flips `None -> Some(ServiceRelay { required, enabled, available })` for readers who manage the room, and for all readers when `transit_policy.required_payloads()` is non-empty (consumed by `ChannelPage.tsx:988,1103,1107`, `ChannelRoomControls.tsx:61`, `presentation.ts:10`).
-2. **`Snapshot.pairs` (`reconcile_transports`):** room standby, discovery, repair, or required-forwarding service-transit pairs restored when `planning_sessions` becomes non-empty again (and any active flow/data-grant changes if projection changed).
-3. **`Snapshot.linked_forwarding` / `recipient_owners` (`shared_forwarding.rs:115`):** changes if `executable` flipping `false -> true` alters screen-copy admission/checks.
-4. **Pull-only `room_topology` (`channel.rs:1956,1993`):** recovers on the next on-demand query (not pushed).
-5. **Permissions & data routes (`room.can`, `room.members`, `removable_rooms`, `ConversationSnapshot`, `files`, `watch_bytes`, non-reader `transit_endpoint`):** unchanged iff `read_policy_current`, `projection`, `transports`, and `shared_forwarding` are all unchanged.
+1. **Primary server mechanism #1 — Uncoalesced `Event::State` FIFO backlog under a 64 MiB budget (`crates/server/src/domain.rs:39, 78-105, 230-259, 356-385, 576`):**
+   - Every `broadcast_state` encodes a full `Event::State` frame and pushes it into the **same unbounded FIFO `mpsc` queue** as `Event::Reply` and `Event::HostInput`, bounded only by `PENDING_BYTES = 64 MiB` and a **5 s per-frame** `send_frame` timeout.
+   - Under modest WAN/proxy drain rates (e.g., 4 Mbps = 512 KiB/s), a client queue holding even 4–10 MiB of stale `Event::State` frames stays well below `64 MiB` (`PENDING_BYTES`) and flushes each 32–40 KiB frame in `~60–140 ms << 5 s`, while `heartbeat` (`domain.rs:615`) keeps sending `Ping` every 5 s → **the WebSocket never closes**, and `Event::State` + `Event::HostInput` keep draining continuously out of the front of `queue`.
+2. **Primary server mechanism #2 — Inbound `reading` serializes `delivery.wait().await` behind the full `queue` (`crates/server/src/domain.rs:248-250, 549-550, 622-642`):**
+   - Contradicting the comment at `domain.rs:595-596` (*"A blocked write must not stop HostOutput reads"*), `reading` awaits `dispatch_request(...).await` -> `delivery.wait().await` **one inbound frame at a time**.
+   - `delivery.wait().await` does not resolve until `writing` **dequeues** that connection's `own == true` `EventBatch` at the **tail** of `queue` (`domain.rs:360`) — i.e., after flushing every prior `Event::State` broadcast ahead of it (`T_q`).
+   - Every `Command::Profiles`, every self-hosted `Command::GetRoomInvite` (`forward_room` delivers `HostInput` to `self`), every `Command::HostOutput` emitting `HostStateChange::All`, `HostStateChange::ServiceRelay` (**which always includes the managing host** at `crates/core/src/lib.rs:901-905` + `channel.rs:1938-1944`), `repair_input`, or a self-reply, every self-room `Command::Conversation`, and any command coinciding with `self.expire(now)` (`crates/core/src/lib.rs:418`) has `own == true` and **freezes `reading` for a full `T_q` drain before calling `reader.next()` again**.
+   - Crucially, `tokio::time::timeout(Duration::from_secs(20), reader.next())` (`domain.rs:625`) **only wraps `reader.next()`, not `dispatch_request`**. Once frames (or 5 s `Pong`s) sit in the TCP receive buffer, `reader.next()` returns in `0 ms` after each `delivery.wait()`, so the 20 s idle timeout **never trips**.
+   - **Multiplicative RTT collapse:** With `M` `own`-producing inbound frames stacked in the client→proxy→server TCP buffers ahead of a request, effective RTT becomes **`≈ (M + 1) × T_q`**. Even a modest queue lag `T_q = 3–10 s` (3–10 MiB << 64 MiB) × `M = 5–8` stacked frames pushes `get_room_invite` past **10 s** (it pays this twice at `e635f71d0`!) and pushes `profiles` past **30 s** — while the server `reading` loop hasn't even *read* most queued `profiles` frames yet.
+3. **Client metastable feedback loop (`src/client/channel/session.ts:400-433, 875-889, 1070-1071, 1344-1345`):**
+   - `loadProfiles` has **no timer retry**; the only way 68 `profiles` timeouts happen over 10 minutes is that `Event::State` kept arriving and decoding normally (`applyState` -> `session.ts:1071`).
+   - When `profiles` times out at 30 s, `session.ts:428` removes those keys from `profileLoads` with no backoff, and `session.ts:875-889` **silently discards any late `Event::Reply { result: { type: "profiles" } }` without calling `this.mergeProfiles(...)`**.
+   - Because staggered user arrivals (and `version`/offline key drift without cancelling prior in-flight requests at `session.ts:400-402, 425`) permanently de-batch `loadProfiles` into separate concurrent per-arrival requests (`u1`, `u2`, ..., `u6`), the next `Event::State` immediately re-sends each timed-out slice, keeping `M ≥ 6` `own == true` requests perpetually stacked behind `reading` for the entire 10 minutes (`~4–6 concurrent loops × ~18 30s cycles ≈ 68 timeouts`, 6 pending at export).
 
 ---
 
-## 2. Audit of `fix/demo-refresh-301`
+## 2. Layer-by-Layer Audit at `e635f71d0`
 
-### Consumer safety check (does any consumer miss a necessary update?)
-- **Permissions (`room.can`, `room.members`, `removable_rooms`, `ConversationSnapshot`):** **Safe.** Retaining `read_policy_current && self.projection.as_ref() == Some(&next)` in `remote.rs:746` ensures any permission/view/summary/visibility/revocation delta or pending `read_floor` takes `HostStateChange::All`, covering both `Full` and `Conversation` sessions, revoked readers, and site managers.
-- **Data routes (`pairs`, `pairs[].rooms`, `files`, `watch_bytes`, `linked_outputs`, `linked_forwarding`, non-reader `transit_endpoint`):** **Safe.** `HostStateChange::ServiceRelay` / `None` only triggers when `transports`, `shared_forwarding`, and all room projections are equal via `PartialEq`. Also verified `shared_screen.rs:88-93,124-131` always mutates `self.shared_forwarding` (`refused.insert` / `extra = None`) whenever `rejected` is non-empty, so `take_screen_refusals()` is never stranded on `HostStateChange::None`.
-- **Required forwarding (`room.service_relay`):** **Safe.** Guarding `service_relay` with `if !viewer.reads() { return None; }` and filtering `HostStateChange::ServiceRelay` to `SnapshotForm::Full` + `service_relay(...).is_some()` matches `channel.rs:2141-2145` and `ConversationSnapshot` (which omits `service_relay`).
+### A. Browser / Client / WASM (`src/client/`, `crates/browser/`)
+- **`profiles` path (`session.ts:407-433, 1318-1380`):** Pure WS round-trip (`{ type: "profiles", ids?, after?, query?, requestId }`, `roomId: undefined`, `replyBinding: undefined`, 30 s timeout). Never touches `BrowserHosting`, `BrowserRoomHost`, WASM `RoomHost`, or IndexedDB.
+- **Why first `profiles` was sent ~55 s after load:** `Welcome` seeds `this.view.profiles` with `selfProfile` (`session.ts:834`), so `profileFresh(self.id)` is `true` and zero `profiles` requests are sent while alone until another user joins / `self.version` changes / history or People/Settings triggers one (note also `write()` at `session.ts:1277-1290` never logs `profiles` sends — `command-failed` at `session.ts:1373` is logged at `send + 30 s`, so earlier `profiles` that succeeded before queue depth crossed 30 s leave no error record).
+- **Why 160/160 room transactions completed in `< 28 ms`:** Recorded in `crates/browser/src/room-host.ts:116-143` (`transaction()`) across `bind`, `dispatch`, `dispatchPeer`, etc. Every `Event::HostInput` draining out of the server's `queue` ran cleanly on a healthy JS main thread + IndexedDB (`< 28 ms`) and immediately wrote `Command::HostOutput` back onto the WebSocket.
+- **No client-side blocking/eviction/silent-drop bug:** `socket.onmessage` (`session.ts:723-772`) and `this.write` (`session.ts:1277-1290`) are synchronous with no async WS queue and no `this.requests` eviction; decode or `CHANNEL_EVENT_BYTES` (4 MiB) errors close the socket (`session.ts:740, 769`). The only relevant silent drop is `session.ts:876` discarding late `Event::Reply(Profiles)` after the 30 s timeout already retired `requestId`.
+- **`get_room_invite` at `e635f71d0` (`session.ts:2889-2899`):** Goes over the wire (`10 s` timeout, no local writer shortcut yet at `e635f71d0`) -> server `forward_room` -> `Event::HostInput` back to self -> `HostOutput` -> `Binding::settle_reply` (`remote.rs:158-212`). Even aside from the `projection_floor` issue you are separately fixing, it traverses the `reading`/`delivery.wait()` queue **twice** against a 10 s timeout.
 
-### Real gap under active private rooms (why `fix/demo-refresh-301` still falls back to `HostStateChange::All` on Demo)
-`expiry_restores_only_changed_room_views_after_a_late_sync` passes because its rooms have **no confirmed pairs and no registered `service_transit` endpoint** (`self.transports` is empty).
+### B. Core & Authority (`crates/core/src/`)
+- **`Command::Profiles` (`lib.rs:451-470`, `identity.rs:189-251`):** Pure `O(32 log N)` in-memory lookup; zero SQLite I/O; zero silent drops (always emits `Event::Reply(Profiles)` or `Event::Reply(Error)`). Note `lib.rs:418` runs `self.expire(now)` at the top of every `Authority::handle`, which can attach a `broadcast(None)` (`own == true`) to any command that happens to cross an expiry boundary.
+- **`HostOutput` (`channel.rs:1864-1912`, `lib.rs:897-908`):** Even with `e635f71d0`'s `HostStateChange::ServiceRelay`, `ServiceRelay` always includes the managing host (`own == true`), and active-room `Pair.interest` changes still flip `HostStateChange::All` (`own == true`), so `Sync` replies from a browser host keep hitting `delivery.wait().await` in `reading`.
 
-Once 2+ private rooms have **real participants with confirmed `Interest::Room` pairs** (or pending room discovery/repairs, or confirmed idle `(participant, service)` pairs under `TransitMode::Required`):
-1. `Pair` derives `PartialEq` including **`interest: Interest`** (`transport.rs:47-55,103`).
-2. When $R_1$'s `Sync` reply calls `self.reconcile(now)` while $R_2 \dots R_k$ still have `!routes_current() && !scope_current()`:
-   - $R_2 \dots R_k$'s confirmed idle `Interest::Room` pairs demote to `Interest::Channel` (under `peer_standby`), or are **dropped outright** under `TransitMode::Required` (`peer_standby == false`), and any `repairs` / `shared_screen` `Extra` in $R_2 \dots R_k$ mutates.
-   - Therefore **`transports != &self.transports` becomes `true`** → `changed == true` → **`HostStateChange::All` still fires on $R_1$'s `Sync` reply, and again on $R_2 \dots R_k$'s `Sync` replies as each room flips `Interest::Channel -> Interest::Room` (or recreates its dropped service-transit pair)**!
-3. Every active room with a confirmed pair also still hits `previous_scope (∅) != current_scope` (`channel.rs:1854,1879-1890`) → **`graph_changed == true` → fires a spurious second `HostAction::Sync` (`repair_input`)** per active room.
+### C. Server Runtime, SQLite & Dependencies (`crates/server/src/`, `crates/core/src/storage/domain.rs`)
+- **Primary defect:** `crates/server/src/domain.rs:39, 78-105, 230-259, 356-385, 549-550, 597-642` (uncoalesced `Event::State` FIFO + `reading` blocking on `delivery.wait().await` + `timeout(20s, reader.next())` not covering `dispatch_request`).
+- **Compounding VPS bottleneck (`domain.rs:181-199, 230-258`, `storage/domain.rs:33-34, 82-108`):**
+  - `DomainStorage` opens `channel.sqlite` with default `journal_mode=DELETE` + `synchronous=FULL` + `PRAGMA secure_delete=ON`, and runs `save_user` (which also re-serializes the full `DomainStateHeader` JSON on every new visitor join!) and `save_header` **synchronously inside `std::sync::Mutex<Hub>` on Tokio worker threads**.
+  - `Hub::apply_for` also runs `StateImageEncoder::encode` (`serde_json::to_value` + `to_string` whenever the site icon is a `data:` URI or any room has a picture) for all `N` clients **inside that same `std::sync::Mutex<Hub>`**. On a 1–2 vCPU Demo host, mutex bursts starve `writing` tasks and inject bursts of `Event::State` frames directly into client queues.
+- **`axum-0.8.9` / `tokio-tungstenite-0.29.0`:** Verified `AllowStd` `WakerProxy` (`compat.rs:87-121`) separates read and write wakers cleanly; no split-socket waker deadlock.
+
+### D. Proxy & TCP Path (`deploy/nginx/piik.conf.example`, Cloudflare/WAN)
+- `proxy_buffering off` does not eliminate kernel TCP send/recv buffering across browser → Cloudflare/nginx → loopback → `piik-server`; those buffers silently absorb tens of unread inbound client frames (`HostOutput`, `get_room_invite`, `profiles`, `Pong`) while `reading` is parked on `delivery.wait().await`.
+- Continuous outbound `Event::State` + 5 s `Ping` keep proxy idle timers (nginx `5h`, Cloudflare `100s`) permanently reset, so the proxy never tears down the wedged WebSocket.
 
 ---
 
-## 3. Simpler Root-Cause Fix
+## 3. Focused Local Wall-Clock Reproduction (Verbatim `e635f71d0` `domain.rs` Loop)
 
-**Fix the invalidation at its source instead of only mitigating the late `Sync` broadcast:**
+Ran an offline local reproduction using `axum 0.8.9` + `tokio-tungstenite 0.29.0` over a real loopback TCP byte-rate shaper (`512 KiB/s` = 4 Mbps WAN path), verbatim `e635f71d0` `Client::enqueue` / `EventBatch` / `Delivery::wait` / `send_batch` / `send_frame` (5 s) / `writing` (5 s heartbeat) / `reading` (20 s `reader.next()` timeout + `delivery.wait()`), 40 KiB `Event::State` every 55 ms, `HostInput` every 350 ms (local tx `< 15 ms`, every 2nd `HostOutput` returning `own = true` `Event::State` like `ServiceRelay`/`All`), `get_room_invite` (10 s timeout) at t = 6 s, and 6 staggered `profiles` (30 s timeout, late replies dropped and retried on next `Event::State`).
 
-When retiring session(s) `S` (`Command::Leave` at `lib.rs:674` and `expire()` at `lib.rs:730`; same principle for `SetHelper` unlink / `Join` `peer_transport_withdrawn`):
-- **Preferred (eliminates both the $O(R \cdot N)$ refresh storm AND all active-room overlap churn + `repair_input` cascade):**
-  Capture the affected room set **before** `retire_session` / `prune_projection`: a bound room `r` is affected by `S` iff:
-  - `r.projection().is_none()`, OR
-  - `r.binding()` has an unapplied in-flight input (`applied_revision < revision`, in case a concurrent command admitted `s`), OR
-  - any `s ∈ S` is `r`'s host, `service_transit`, in `r.known_sessions`, referenced as a `helper_session_id` in `r.projection().views`, or present in `r.projection().views.get(&s)` with `v.reads() || v.transit_endpoint.is_some()`.
-  Send `HostAction::Sync` + `invalidate_scope()` **only** to those affected rooms.
-  - **Important caveat for *non-hidden* rooms (`!summary.hidden`) via `finish_peer` (`host/writer.rs:300`) + `channel.rs:1595`:**
-    - For **hidden** private rooms (`summary.hidden == true`, which covers every guest room on Demo), `RoomRuntime::recipient` (`room.rs:473`) omits unauthorized sessions from `projection.views`, so skipping `Sync` entirely is 100% safe — `B` never appears in `projection.views` even on `finish_peer`.
-    - For **non-hidden** rooms (`!summary.hidden`), `RoomRuntime::recipient` emits an unauthorized `can: []` entry in `projection.views` for every session in `authority.endpoints`, and `accept_host` (`channel.rs:1595`) rejects `!endpoints.contains_key(recipient)` with `invalid_room_projection`. If a non-hidden room skips `Sync` on `B`'s retirement and later emits a `finish_peer` `projection_update` before receiving another `HostInput`, `channel.rs:1595` would reject it!
-    - **Clean combined rule:**
-      - **Hidden** rooms unaffected by `S`: skip both `Sync` and `invalidate_scope()` (0 messages, 0 churn).
-      - **Non-hidden** rooms where `S` had no active/readable/transit/helper role: send `Sync` with **`invalidate_projection = false`** (keeps `authority.endpoints` pruned for `finish_peer`, without triggering `invalidate_scope()`, `service_relay` flicker, sibling `reconcile` churn, `repair_input`, or broadcasts).
-      - **Affected** rooms (any `s ∈ S` was reader/participant/host/transit/helper/`known_sessions`, or `projection.is_none()`, or unapplied in-flight input): send `Sync` + `invalidate_scope()` as today.
-  - **Extra collateral-damage detail verified in `shared_screen.rs:88-94` & `transport.rs:143-160`:** When $R_1$ runs `reconcile(now)` while sibling $R_2$ still has `!routes_current()`, a cross-room delegated `Extra::Checking { lease, reference: Some(ref), .. }` whose `reference` lives in $R_2$ is falsely rejected with `CapacityUnavailable` (`shared_screen.rs:88-94`), and pending room discovery edges downgraded to `Interest::Idle` can be cancelled by `grow_idle` (`transport.rs:143-160`). Scoping invalidation at the source prevents both.
-  - **Result for an idle bystander expiring across $R$ active private rooms:** **0** `HostInput(Sync)`, **0** `invalidate_scope()`, **0** `service_relay` flicker, **0** `Interest::Room`/`TransitMode::Required`/`repairs`/`shared_screen` churn, **0** spurious `repair_input` `Sync`s, and **0** post-sync broadcasts.
-- **Minimal variant (if you want every room's `authority.endpoints` pruned immediately on every retirement):**
-  Still send `Sync` to all rooms, but call `binding.invalidate_scope()` **only** on affected rooms above (unaffected rooms run `invalidate_projection = false`, just like `disconnect` at `lib.rs:702`). Unaffected active rooms keep `routes_current() && scope_current()` true, so `transports` never churns, `graph_changed` stays `false`, and existing `unchanged_projection` suppresses all broadcasts without needing `HostStateChange::ServiceRelay` for bystander expiry (still pays $R$ `HostInput`/`HostOutput` messages, which the preferred option avoids).
-- **Keeping `fix/demo-refresh-301` alongside the source fix:** Still worthwhile as defense-in-depth for genuine global invalidations (e.g., `set_service_endpoint` at `lib.rs:356`), where all rooms truly invalidate together — just add an active-pair regression test (2 private rooms with confirmed `Interest::Room` pairs, plus a `TransitMode::Required` case with a registered `service_transit`) to cover the real active-Demo shape.
+| Metric | Scenario 1: `e635f71d0` verbatim (48 s wall-clock) | Scenario 2: Coalesced latest `State` + priority `Reply` + non-blocking `reading` (15 s wall-clock) |
+| --- | --- | --- |
+| `connected_full_duration` | **`true`** (0 disconnects) | `true` |
+| `state_frames_received` | `613` | `191` |
+| `room_transactions_ok` | **`97/97 (max 15 ms)`** | `43/43 (max 15 ms)` |
+| `get_room_invite` (10 s) | **`TIMEOUT (>10000ms)`** | **`OK (1041 ms)`** |
+| `profiles_sent` / `profiles_ok` | `11` sent / `1` ok (`15424 ms`) | `6` sent / **`6` ok (max `558 ms`)** |
+| `profiles_timed_out (>30s)` | **`5`** | **`0`** |
+| `profiles_pending_at_end` | **`5`** | **`0`** |
+| `late_replies_dropped` | `1` | `0` |
+| `server_replies_queued/written` | **`2/2` (10 of 12 client requests never even read by `reading` yet!)** | `7/7` |
+| `peak_pending_bytes` (64 MiB cap) | **`10,491 KiB` (16% of cap)** | `0 KiB` (non-State) |
+| `max_single_send_frame_ms` (5 s cap) | **`140 ms` (2.8% of cap)** | `124 ms` |
+
+(Even at 32 KiB `Event::State` / 55 ms with `peak_pending_bytes = 3,685 KiB` — only **5.6%** of the 64 MiB cap, raw FIFO drain `~7.2 s` — verbatim `e635f71d0` already pushed `get_room_invite` to `8,976 ms` and timed out `profiles` `> 30,000 ms` purely from the `(M + 1) × T_q` `reading` amplification.)
+
+---
+
+## 4. Smallest Coherent Fix Recommendations
+
+1. **Server — Coalesce `Event::State` + move `StateImageEncoder` into `writing` + stop blocking `reading` on broadcast drain (`crates/server/src/domain.rs`):**
+   - Replace queued `Event::State` frames in `Client` with a **single replaceable latest-`State` slot** (monotonic `state_seq`) and an ordered queue for non-`State` events (`Welcome`, `Reply`, `HostBound`, `HostInput`, `Conversation`, `Signal`, `InputState`, `Error`).
+   - **Preserve exact causal `State`-before-`Reply` ordering** (required by `browser-hosting.ts:128,273` `awaitingListing`, `session.ts:395` profile `version`, and `runtime_tests.rs:4327`): tag each queued non-`State` event with the current `state_seq` (or flush the single dirty `latest_state` before writing any queued event whose `min_state_seq > sent_state_seq`). Because there is at most **one** pending `State` snapshot per client, flushing it costs 1 frame, never hundreds.
+   - **Move `StateImageEncoder::encode` out of `Hub::apply_for` into the per-client `writing` task**: guarantees dropped/coalesced intermediate snapshots never desync `StateImageEncoder` / `StateImageDecoder` (`crates/core/src/wire_images.rs`) **and** removes `O(N)` `serde_json::to_value` + `to_string` work from the global `Hub` mutex.
+   - **Decouple `reading` from broadcast drain (`domain.rs:549-550`):** `reading` must not await a `delivery` that sits behind broadcast `Event::State` frames; `PENDING_BYTES` (or a small bounded per-client non-`State` control bound) already bounds runaway clients without freezing `HostOutput` / `Profiles` / `GetRoomInvite` reads.
+2. **Browser — Break the `profiles` retry storm (`src/client/channel/session.ts`):**
+   - In `receive()` (`session.ts:875-889`), when `!request` and `result.type === "profiles"`, still call `this.mergeProfiles(result.profiles)` (`mergeProfiles` is already idempotent and version-checked at `session.ts:395`).
+   - In `loadProfiles` (`session.ts:416-433`), coalesce pending missing user IDs into a single in-flight batch queue (with brief backoff on timeout) instead of letting staggered arrivals permanently fragment into 6+ concurrent 30 s timeout loops on every `Event::State`.
+3. **Demo VPS SQLite hardening (optional follow-up, `crates/core/src/storage/domain.rs:33-34, 82-89`):**
+   - Enable `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;` on `DomainStorage` and skip re-serializing/updating `checkpoint` in `save_user` when the domain header did not change.

@@ -77,9 +77,9 @@ pub(crate) struct HostAcceptance {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum HostSync {
+pub(crate) enum HostSync<'a> {
     All,
-    Endpoint(Uuid),
+    Endpoint(Uuid, &'a [Uuid]),
     Retired,
 }
 
@@ -307,7 +307,11 @@ impl Channel {
                     // Linking a non-forwarding App can withdraw a relay already proposed by the writer.
                     let blocked = helper_session_id.is_some_and(|id|
                         self.identity.sessions[&id].app_forwarding_limit == Some(Some(0)));
-                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), previous.is_some() || blocked, now));
+                    events.extend(self.sync_hosts(
+                        HostSync::Endpoint(session_id, previous.as_slice()),
+                        previous.is_some() || blocked,
+                        now,
+                    ));
                     broadcast = true;
                 }
             }
@@ -326,7 +330,7 @@ impl Channel {
                     let blocked = *current != limit && limit == Some(0);
                     *current = limit;
                     owner.app_forwarding_seq = seq;
-                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id), blocked, now));
+                    events.extend(self.sync_hosts(HostSync::Endpoint(session_id, &[]), blocked, now));
                     broadcast = true;
                 }
             }
@@ -1251,7 +1255,8 @@ impl Channel {
         for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
             endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
         }
-        if scoped && remote.hidden_private() {
+        let scoped_endpoints = scoped && remote.hidden_private();
+        if scoped_endpoints {
             let actor = action.request_context().map(|context| context.session_id);
             endpoints.retain(|&id, endpoint| actor == Some(id)
                 || remote.writer_tracks(id, endpoint.member.user_id, self.service_transit));
@@ -1268,6 +1273,7 @@ impl Channel {
             self.hosting_mode,
             self.identity.owner_id,
             endpoints,
+            scoped_endpoints,
             self.service_transit,
             self.transit_policy,
             self.transports.confirmed_pairs(&self.identity),
@@ -1425,9 +1431,9 @@ impl Channel {
             .collect()
     }
 
-    pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
+    pub(crate) fn sync_hosts(&mut self, cause: HostSync<'_>, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
         let disconnected = match cause {
-            HostSync::Endpoint(id) if self.identity.sessions[&id].connection.is_none() => Some(id),
+            HostSync::Endpoint(id, _) if self.identity.sessions[&id].connection.is_none() => Some(id),
             _ => None,
         };
         let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
@@ -1435,11 +1441,16 @@ impl Channel {
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
-                HostSync::Endpoint(id) => {
+                HostSync::Endpoint(id, unlinked) => {
                     let endpoint = &self.identity.sessions[&id];
-                    room.writer_tracks(id, endpoint.user_id, self.service_transit)
-                        || endpoint.helper_session_id.is_some_and(|app|
-                            room.writer_tracks(app, endpoint.user_id, self.service_transit))
+                    let tracks = |session| self.identity.sessions.get(&session)
+                        .is_some_and(|s| room.writer_tracks(session, s.user_id, self.service_transit));
+                    tracks(id)
+                        || endpoint.helper_session_id.is_some_and(tracks)
+                        || unlinked.iter().copied().any(tracks)
+                        || self.identity.sessions.values().any(|s|
+                            s.helper_session_id == Some(id)
+                                && room.writer_tracks(s.id, s.user_id, self.service_transit))
                 }
                 HostSync::Retired => room.binding().is_some_and(Binding::retirement_needs_sync),
             }
@@ -1920,8 +1931,9 @@ impl Channel {
             return Err("invalid_room_projection");
         }
         // A restored writer first sees the creator. Its own grant list tells us
-        // which other online sessions to supply on the next turn.
-        let scoped = self.room_scoped_presence() && room.hidden_private();
+        // which other online sessions to supply on the next turn. Check whether
+        // this output came from a scoped input, even if policy left InviteOnly in flight.
+        let scoped = binding.input_scoped(output.revision);
         let refresh_members = scoped && {
             let grants = projection.views.get(&session).and_then(|v| v.members.as_deref());
             !projection.summary.hidden || projection.summary.access != RoomAccess::Private

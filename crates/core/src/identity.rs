@@ -147,6 +147,7 @@ pub struct Admitted {
     pub credential: String,
     pub replaced_connection: Option<Uuid>,
     pub invalidate_projection: bool,
+    pub(crate) unlinked_sessions: Vec<Uuid>,
 }
 
 /// The authenticated user of an endpoint; room rights follow room ownership.
@@ -417,10 +418,16 @@ impl Identity {
         session.snapshot_form = input.snapshot_form;
         let replaced_connection = session.connection.replace(connection);
         session.disconnected_at = None;
+        let mut unlinked_sessions = Vec::new();
         if peer_transport_withdrawn {
             for current in self.sessions.values_mut() {
-                if current.id == session_id || current.helper_session_id == Some(session_id) {
+                if current.id == session_id {
+                    if let Some(helper) = current.helper_session_id.take() {
+                        unlinked_sessions.push(helper);
+                    }
+                } else if current.helper_session_id == Some(session_id) {
                     current.helper_session_id = None;
+                    unlinked_sessions.push(current.id);
                 }
             }
         }
@@ -429,6 +436,7 @@ impl Identity {
             credential,
             replaced_connection,
             invalidate_projection: peer_transport_withdrawn || relay_blocked,
+            unlinked_sessions,
         })
     }
 

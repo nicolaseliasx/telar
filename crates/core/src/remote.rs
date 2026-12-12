@@ -21,6 +21,8 @@ pub(crate) struct Binding {
     // Conversation needs a covering read policy after registration or possible revocation.
     read_floor: u64,
     applied_revision: u64,
+    // Revisions whose HostInput filtered endpoints to scoped presence.
+    scoped_inputs: BTreeSet<u64>,
     replies: BTreeMap<u64, ReplyOwner>,
     failed_pairs: BTreeMap<(Uuid, Uuid), u64>,
 }
@@ -118,6 +120,11 @@ impl Binding {
     pub(crate) fn request_pending(&self) -> bool {
         self.replies.values().any(|owner|
             matches!(owner, ReplyOwner::Request { completion: None, .. }))
+    }
+
+    /// The input at this revision filtered endpoints to the room's scoped presence.
+    pub(crate) fn input_scoped(&self, revision: u64) -> bool {
+        self.scoped_inputs.contains(&revision)
     }
 
     /// The input at this revision asked for a read policy that no output has covered yet.
@@ -240,6 +247,7 @@ impl Binding {
             retired_through: 0,
             read_floor: applied_revision,
             applied_revision,
+            scoped_inputs: Default::default(),
             replies: Default::default(),
             failed_pairs: Default::default(),
         }
@@ -715,6 +723,7 @@ impl RemoteRoom {
                 retired_through: 0,
                 read_floor: 0,
                 applied_revision: 0,
+                scoped_inputs: BTreeSet::new(),
                 replies: BTreeMap::new(),
                 failed_pairs: BTreeMap::new(),
             });
@@ -772,6 +781,7 @@ impl RemoteRoom {
         let read_policy_current = binding.read_policy_current();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
+        binding.scoped_inputs.retain(|&rev| rev > revision);
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
             next.advance_history(previous.last_message_seq);
@@ -879,6 +889,7 @@ impl RemoteRoom {
         hosting_mode: crate::wire::HostingMode,
         channel_owner_id: Uuid,
         endpoints: BTreeMap<Uuid, Endpoint>,
+        scoped_endpoints: bool,
         service_endpoint: Option<ServiceEndpoint>,
         transit_policy: TransitPolicy,
         pairs: impl Iterator<Item = (Uuid, Uuid)>,
@@ -929,6 +940,9 @@ impl RemoteRoom {
             None
         };
         binding.revision += 1;
+        if scoped_endpoints {
+            binding.scoped_inputs.insert(binding.revision);
+        }
         match &action {
             HostAction::Revoke { context, .. }
             | HostAction::Command {

@@ -2428,3 +2428,73 @@ fn only_scoped_invite_only_writers_skip_outsider_presence() {
         }
     }
 }
+
+#[test]
+fn policy_switch_leaving_invite_only_during_rebind_preserves_known_guests_without_syncing_unrelated_rooms() {
+    use piik_core::wire::{Request, RoomCreationPolicy};
+    use std::collections::BTreeSet;
+
+    for next_policy in ["ordinary", "owner_only"] {
+        let mut net = core();
+        net.authority.set_room_scoped_presence(true);
+        net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+        let [owner, guest] = [(); 2].map(|_| Uuid::new_v4());
+        let (host, _, _) = admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+        admit(&mut net, guest, json!({"type":"join","name":"Guest"}));
+
+        let rebinding = room(&mut net, owner, "private", true);
+        let unrelated = room(&mut net, owner, "private", true);
+        let key = invite(&mut net, owner, &rebinding);
+        command(&mut net, guest, json!({"type":"enter_room","roomId":rebinding,"inviteKey":key}));
+        assert!(net.state(guest).channel.rooms.iter().any(|r| r.id == rebinding && r.available && r.reads()));
+
+        let binding = net.state(owner).channel.rooms.iter()
+            .find(|r| r.id == rebinding).unwrap().delivery.as_ref().unwrap().binding_id;
+        command(&mut net, owner, json!({"type":"host_stop","roomId":rebinding,"bindingId":binding}));
+        let register = json!({
+            "type": "host_register",
+            "room": piik_core::host::RoomSummary::from_policy(&net.policy(&rebinding)),
+            "installation": net.installation(&rebinding),
+        });
+        let restore = net.authority.handle(owner, Request::parse(&register.to_string()).unwrap(), 102);
+        let first = restore.events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+        assert!(first.endpoints.keys().copied().eq([host]), "{next_policy}: rebind starts scoped to creator");
+        let output = net.host_turn(&rebinding, first);
+
+        // Leave InviteOnly before the scoped rev-1 rebind output arrives.
+        let switch = net.authority.handle(
+            owner,
+            Request::parse(&json!({"type":"set_room_creation_policy","policy":next_policy,"requestId":"policy"}).to_string()).unwrap(),
+            103,
+        );
+        assert!(
+            switch.events.iter().any(|(to, event)| *to == owner
+                && matches!(event, Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "policy")),
+            "{next_policy}: policy switch must succeed",
+        );
+        let synced_on_switch: BTreeSet<_> = switch.events.iter().filter_map(|(_, event)| match event {
+            Event::HostInput { room_id, .. } => Some(room_id.clone()),
+            _ => None,
+        }).collect();
+        assert!(!synced_on_switch.contains(&unrelated), "{next_policy}: unrelated settled room must not sync");
+
+        let partial = net.authority.handle(owner, Request {
+            request_id: None,
+            command: piik_core::wire::Command::HostOutput { room_id: rebinding.clone(), output },
+        }, 104);
+        let pending = state(net.authority.announce(), guest);
+        assert!(
+            pending.channel.rooms.iter().any(|r| r.id == rebinding),
+            "{next_policy}: rev-1 scoped output must not evict known guest row after policy switch",
+        );
+        net.deliver(switch);
+        net.deliver(partial);
+        assert!(
+            net.state(guest).channel.rooms.iter().any(|r| r.id == rebinding && r.available && r.reads()),
+            "{next_policy}: guest must be restored without waiting for an unrelated event",
+        );
+    }
+}

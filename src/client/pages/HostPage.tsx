@@ -4150,7 +4150,7 @@ export function HostPage({
           >
             {stream || nativeActive ? (
               <video ref={videoRef} muted playsInline tabIndex={0}
-                style={{ objectFit: "cover", visibility: ownPreviewShown ? "visible" : "hidden" }} aria-label={t("host.stageAria")} />
+                style={{ objectFit: "contain", visibility: ownPreviewShown ? "visible" : "hidden" }} aria-label={t("host.stageAria")} />
             ) : null}
             {(stream || nativeActive) && <PlaybackControls videoRef={videoRef} stream={stream}
               sharingAudio={{ ...shareVolume, switchingSource, available: nativeActive

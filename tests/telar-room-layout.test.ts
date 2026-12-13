@@ -182,3 +182,11 @@ describe("who-is-sharing pill", () => {
     expect(css).toMatch(/\.lr-live-badge\s*\{[^}]*color:\s*#fff/);
   });
 });
+
+describe("shared picture framing", () => {
+  it.each(["ViewerPage", "HostPage"])("shows the whole shared screen on %s instead of cropping it", page => {
+    const source = readFileSync(`src/client/pages/${page}.tsx`, "utf8");
+    expect(source).not.toContain('objectFit: "cover"');
+    expect(source).not.toContain('pictureFit="cover"');
+  });
+});

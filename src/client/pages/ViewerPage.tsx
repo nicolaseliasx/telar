@@ -2393,7 +2393,7 @@ export function ViewerPage({
           >
             <video
               ref={videoRef}
-              style={{ objectFit: "cover" }}
+              style={{ objectFit: "contain" }}
               autoPlay
               tabIndex={0}
               inert={!remoteMedia}
@@ -2430,7 +2430,7 @@ export function ViewerPage({
                 ? <Btn id="telar-start" icon="cast" title="telar.start" disabled />
                 : undefined}
               remoteActions={<RemoteControl channel={inputRoute.current} videoRef={videoRef}
-                  pictureFit="cover" pictureRotation={0} touchMode={remoteTouchMode}
+                  pictureFit="contain" pictureRotation={0} touchMode={remoteTouchMode}
                   readStickPositions={readStickPositions} onStickPositionChange={(side, position) => {
                     saveRoomPreferences({ stickPositions: { ...readStickPositions(), [side]: position } });
                   }}
